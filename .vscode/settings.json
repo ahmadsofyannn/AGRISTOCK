@@ -1,0 +1,9 @@
+{
+    "files.watcherExclude": {
+        "**/target/**": true
+    },
+    "window.zoomLevel": -0.5,
+  "editor.fontSize": 14,
+  "workbench.colorTheme": "Default High Contrast",
+  "workbench.iconTheme": "vscode-icons"
+}

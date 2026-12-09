@@ -1,0 +1,28 @@
+# Environment variables & secrets
+.env
+.env.local
+.env.*.local
+*.env
+
+# sbt & Scala build outputs
+target/
+project/target/
+project/project/
+*.class
+*.jar
+*.war
+*.ear
+*.log
+
+# Metals / Bloop (jika memakai extension Scala di VS Code)
+.bloop/
+.metals/
+
+# IDE & OS files
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+.idea/
+.DS_Store
+Thumbs.db
