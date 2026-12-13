@@ -38,6 +38,8 @@ object ValidationService:
       Left("Harga per kg harus lebih dari 0.")
     else if !isNonNegativeNumber(req.minStock) then
       Left("Batas stok minimum tidak boleh negatif.")
+    else if req.date != null && req.date.trim.nonEmpty && !isValidDate(req.date) then
+      Left("Tanggal produk tidak valid (gunakan format YYYY-MM-DD).")
     else
       Right(())
 
@@ -99,7 +101,8 @@ object InventoryService:
         pricePerKg = p.pricePerKg,
         minStock   = p.minStock,
         stock      = currentStock,
-        lowStock   = currentStock <= p.minStock
+        lowStock   = currentStock <= p.minStock,
+        date       = p.date
       )
     }
 

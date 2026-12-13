@@ -151,7 +151,7 @@ async function renderAdminMemberDetailPage(members) {
         <div class="panel-head"><div><h3>Produk &amp; Stok Anggota</h3></div></div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Produk</th><th>Kategori</th><th>Harga / kg</th><th>Stok</th><th>Batas min</th><th>Status</th></tr></thead>
+            <thead><tr><th>Tanggal</th><th>Produk</th><th>Kategori</th><th>Harga / kg</th><th>Stok</th><th>Batas min</th><th>Status</th></tr></thead>
             <tbody id="admProdRows"></tbody>
           </table>
         </div>
@@ -261,6 +261,7 @@ async function renderAdminMemberDetailPage(members) {
 
     document.getElementById("admProdRows").innerHTML = d.products.length ? d.products.map(p => `
       <tr>
+        <td>${esc(p.date || "-")}</td>
         <td><span class="product-name">${esc(p.name)}</span></td>
         <td>${esc(p.category)}</td>
         <td>${money(p.pricePerKg)}</td>
@@ -268,7 +269,7 @@ async function renderAdminMemberDetailPage(members) {
         <td>${qty(p.minStock)}</td>
         <td>${p.lowStock ? '<span class="pill warn">Stok rendah</span>' : '<span class="pill">Stok aman</span>'}</td>
       </tr>
-    `).join("") : `<tr><td colspan="6"><div class="empty">Belum ada produk.</div></td></tr>`;
+    `).join("") : `<tr><td colspan="7"><div class="empty">Belum ada produk.</div></td></tr>`;
 
     document.getElementById("admHarvRows").innerHTML = d.harvests.length ? d.harvests.map(h => `
       <tr><td>${h.date}</td><td><span class="product-name">${esc(h.productName)}</span></td><td><strong>${qty(h.quantityKg)}</strong></td><td>${esc(h.note || "-")}</td></tr>
