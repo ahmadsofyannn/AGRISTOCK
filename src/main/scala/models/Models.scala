@@ -1,6 +1,14 @@
 package models
 
-import upickle.default.{ReadWriter, macroRW}
+import upickle.default.ReadWriter
+
+case class AuthRequest(
+  email: String = "",
+  username: String = "",
+  displayName: String = "",
+  password: String = "",
+  loginAsAdmin: Boolean = false
+) derives ReadWriter
 
 case class User(
   id: Long,
@@ -8,10 +16,23 @@ case class User(
   username: String,
   displayName: String,
   role: String,
-  createdAt: String
-)
-object User:
-  given ReadWriter[User] = macroRW
+  createdAt: String,
+  isActive: Boolean = true
+) derives ReadWriter
+
+case class AuthResponse(
+  token: String,
+  user: User
+) derives ReadWriter
+
+case class MessageResponse(
+  message: String
+) derives ReadWriter
+
+case class ErrorResponse(
+  error: String,
+  message: String
+) derives ReadWriter
 
 case class Product(
   id: Long,
@@ -21,12 +42,11 @@ case class Product(
   unit: String,
   pricePerKg: Double,
   minStock: Double
-)
-object Product:
-  given ReadWriter[Product] = macroRW
+) derives ReadWriter
 
 case class ProductWithStock(
   id: Long,
+  userId: Long,
   name: String,
   category: String,
   unit: String,
@@ -34,9 +54,26 @@ case class ProductWithStock(
   minStock: Double,
   stock: Double,
   lowStock: Boolean
-)
-object ProductWithStock:
-  given ReadWriter[ProductWithStock] = macroRW
+) derives ReadWriter
+
+case class EnrichedProduct(
+  id: Long,
+  userId: Long,
+  name: String,
+  category: String,
+  unit: String,
+  pricePerKg: Double,
+  minStock: Double,
+  stock: Double,
+  lowStock: Boolean
+) derives ReadWriter
+
+case class ProductRequest(
+  name: String,
+  category: String,
+  pricePerKg: Double,
+  minStock: Double = 5.0
+) derives ReadWriter
 
 case class Harvest(
   id: Long,
@@ -46,9 +83,14 @@ case class Harvest(
   date: String,
   quantityKg: Double,
   note: String
-)
-object Harvest:
-  given ReadWriter[Harvest] = macroRW
+) derives ReadWriter
+
+case class HarvestRequest(
+  productId: Long,
+  date: String,
+  quantityKg: Double,
+  note: String = ""
+) derives ReadWriter
 
 case class Sale(
   id: Long,
@@ -59,9 +101,13 @@ case class Sale(
   quantityKg: Double,
   unitPrice: Double,
   totalPrice: Double
-)
-object Sale:
-  given ReadWriter[Sale] = macroRW
+) derives ReadWriter
+
+case class SaleRequest(
+  productId: Long,
+  date: String,
+  quantityKg: Double
+) derives ReadWriter
 
 case class Cost(
   id: Long,
@@ -71,26 +117,33 @@ case class Cost(
   category: String,
   amount: Double,
   note: String
-)
-object Cost:
-  given ReadWriter[Cost] = macroRW
+) derives ReadWriter
+
+case class CostRequest(
+  date: String,
+  need: String,
+  category: String,
+  amount: Double,
+  note: String = ""
+) derives ReadWriter
 
 case class StockMovement(
   date: String,
-  `type`: String,
+  typeName: String,
   product: String,
   flow: String,
   quantity: Double
-)
-object StockMovement:
-  given ReadWriter[StockMovement] = macroRW
+) derives ReadWriter
 
 case class MonthlyRevenue(
   month: Int,
   revenue: Double
-)
-object MonthlyRevenue:
-  given ReadWriter[MonthlyRevenue] = macroRW
+) derives ReadWriter
+
+case class MonthlyRevenuePoint(
+  month: Int,
+  revenue: Double
+) derives ReadWriter
 
 case class DashboardResponse(
   productCount: Int,
@@ -100,31 +153,41 @@ case class DashboardResponse(
   revenue: Double,
   netRevenue: Double,
   annualRevenue: List[MonthlyRevenue]
-)
-object DashboardResponse:
-  given ReadWriter[DashboardResponse] = macroRW
+) derives ReadWriter
+
+case class DashboardSummary(
+  productCount: Int,
+  stock: Double,
+  harvest: Double,
+  sold: Double,
+  revenue: Double,
+  netRevenue: Double,
+  annualRevenue: List[MonthlyRevenuePoint]
+) derives ReadWriter
 
 case class ProductReportRow(
-  id: Long,
+  productId: Long,
   name: String,
   harvest: Double,
   sold: Double,
   stock: Double,
   revenue: Double
-)
-object ProductReportRow:
-  given ReadWriter[ProductReportRow] = macroRW
+) derives ReadWriter
 
 case class ReportResponse(
   revenue: Double,
   cost: Double,
   profit: Double,
   products: List[ProductReportRow]
-)
-object ReportResponse:
-  given ReadWriter[ReportResponse] = macroRW
+) derives ReadWriter
 
-// Admin Models
+case class BusinessReport(
+  revenue: Double,
+  cost: Double,
+  profit: Double,
+  products: List[ProductReportRow]
+) derives ReadWriter
+
 case class MemberMonitorSummary(
   userId: Long,
   email: String,
@@ -132,15 +195,14 @@ case class MemberMonitorSummary(
   displayName: String,
   role: String,
   createdAt: String,
+  isActive: Boolean = true,
   productCount: Int,
   totalStockKg: Double,
   totalHarvestKg: Double,
   totalSoldKg: Double,
   totalRevenue: Double,
   totalCost: Double
-)
-object MemberMonitorSummary:
-  given ReadWriter[MemberMonitorSummary] = macroRW
+) derives ReadWriter
 
 case class AdminOverviewResponse(
   totalMembers: Int,
@@ -150,89 +212,32 @@ case class AdminOverviewResponse(
   totalSoldKg: Double,
   totalRevenue: Double,
   members: List[MemberMonitorSummary]
-)
-object AdminOverviewResponse:
-  given ReadWriter[AdminOverviewResponse] = macroRW
+) derives ReadWriter
 
 case class AdminMemberDetailResponse(
   member: User,
-  products: List[ProductWithStock],
+  products: List[EnrichedProduct],
   harvests: List[Harvest],
   sales: List[Sale],
   costs: List[Cost]
-)
-object AdminMemberDetailResponse:
-  given ReadWriter[AdminMemberDetailResponse] = macroRW
+) derives ReadWriter
 
-// Request & Response DTOs
-case class AuthRequest(
-  email: String = "",
-  username: String = "",
-  password: String = "",
-  displayName: String = "",
-  loginAsAdmin: Boolean = false
-)
-object AuthRequest:
-  given ReadWriter[AuthRequest] = macroRW
+case class AdminMemberSummaryResponse(
+  member: User,
+  year: Int,
+  month: Int,
+  dashboard: DashboardSummary,
+  report: BusinessReport,
+  products: List[EnrichedProduct],
+  harvests: List[Harvest],
+  sales: List[Sale],
+  costs: List[Cost]
+) derives ReadWriter
 
-case class AuthResponse(
-  token: String,
-  user: User
-)
-object AuthResponse:
-  given ReadWriter[AuthResponse] = macroRW
-
-case class ProductRequest(
-  name: String,
-  category: String,
-  pricePerKg: Double,
-  minStock: Double
-)
-object ProductRequest:
-  given ReadWriter[ProductRequest] = macroRW
-
-case class HarvestRequest(
-  productId: Long,
-  date: String,
-  quantityKg: Double,
-  note: String = ""
-)
-object HarvestRequest:
-  given ReadWriter[HarvestRequest] = macroRW
-
-case class SaleRequest(
-  productId: Long,
-  date: String,
-  quantityKg: Double
-)
-object SaleRequest:
-  given ReadWriter[SaleRequest] = macroRW
-
-case class CostRequest(
-  date: String,
-  need: String,
-  category: String,
-  amount: Double,
-  note: String = ""
-)
-object CostRequest:
-  given ReadWriter[CostRequest] = macroRW
+case class MemberStatusRequest(
+  active: Boolean
+) derives ReadWriter
 
 case class ResetPasswordRequest(
   newPassword: String
-)
-object ResetPasswordRequest:
-  given ReadWriter[ResetPasswordRequest] = macroRW
-
-case class ErrorResponse(
-  error: String,
-  message: String
-)
-object ErrorResponse:
-  given ReadWriter[ErrorResponse] = macroRW
-
-case class MessageResponse(
-  message: String
-)
-object MessageResponse:
-  given ReadWriter[MessageResponse] = macroRW
+) derives ReadWriter

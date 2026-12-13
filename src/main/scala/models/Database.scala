@@ -80,6 +80,8 @@ object Database:
         sqlText.split(";").map(_.trim).filter(_.nonEmpty).foreach { statement =>
           stmt.execute(statement)
         }
+        stmt.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE")
+        stmt.execute("UPDATE users SET is_active = TRUE WHERE is_active IS NULL")
       }
       ensureDefaultAdmin(conn)
     }
@@ -96,9 +98,9 @@ object Database:
       val defaultPass  = sys.env.getOrElse("ADMIN_DEFAULT_PASSWORD", "admin12345")
       val hash = hashPassword(defaultPass)
       val insertSql =
-        """INSERT INTO users (email, username, display_name, password_hash, role)
-          |VALUES (?, ?, 'Administrator AgriStock', ?, 'admin')
-          |ON CONFLICT (username) DO UPDATE SET role = 'admin', email = EXCLUDED.email""".stripMargin
+        """INSERT INTO users (email, username, display_name, password_hash, role, is_active)
+          |VALUES (?, ?, 'Administrator AgriStock', ?, 'admin', TRUE)
+          |ON CONFLICT (username) DO UPDATE SET role = 'admin', email = EXCLUDED.email, is_active = TRUE""".stripMargin
       Using.resource(conn.prepareStatement(insertSql)) { ps =>
         ps.setString(1, defaultEmail)
         ps.setString(2, defaultEmail)
@@ -127,9 +129,9 @@ object Database:
         else
           val hash = hashPassword(password)
           val insertSql =
-            """INSERT INTO users (email, username, display_name, password_hash, role)
-              |VALUES (?, ?, ?, ?, 'member')
-              |RETURNING id, COALESCE(email, username) AS email, username, display_name, role, created_at""".stripMargin
+            """INSERT INTO users (email, username, display_name, password_hash, role, is_active)
+              |VALUES (?, ?, ?, ?, 'member', TRUE)
+              |RETURNING id, COALESCE(email, username) AS email, username, display_name, role, is_active, created_at""".stripMargin
           val user = Using.resource(conn.prepareStatement(insertSql)) { ps =>
             ps.setString(1, cleanEmail)
             ps.setString(2, cleanEmail)
@@ -151,7 +153,7 @@ object Database:
     else
       withConnection { conn =>
         val sql =
-          """SELECT id, COALESCE(email, username) AS email, username, display_name, password_hash, role, created_at
+          """SELECT id, COALESCE(email, username) AS email, username, display_name, password_hash, role, is_active, created_at
             |FROM users
             |WHERE LOWER(email) = ? OR LOWER(username) = ?""".stripMargin
         Using.resource(conn.prepareStatement(sql)) { ps =>
@@ -160,8 +162,10 @@ object Database:
           Using.resource(ps.executeQuery()) { rs =>
             if !rs.next() then Left("Email atau password salah.")
             else
-              val hash = rs.getString("password_hash")
+              val active = try rs.getBoolean("is_active") catch case _: Exception => true
+              val hash   = rs.getString("password_hash")
               if !verifyPassword(password, hash) then Left("Email atau password salah.")
+              else if !active then Left("Akun ini sedang dinonaktifkan oleh admin.")
               else
                 val user  = mapUser(rs)
                 val token = createSession(conn, user.id)
@@ -187,10 +191,10 @@ object Database:
     else
       withConnection { conn =>
         val sql =
-          """SELECT u.id, COALESCE(u.email, u.username) AS email, u.username, u.display_name, u.role, u.created_at
+          """SELECT u.id, COALESCE(u.email, u.username) AS email, u.username, u.display_name, u.role, u.is_active, u.created_at
             |FROM sessions s
             |JOIN users u ON u.id = s.user_id
-            |WHERE s.token = ? AND s.expires_at > NOW()""".stripMargin
+            |WHERE s.token = ? AND s.expires_at > NOW() AND u.is_active = TRUE""".stripMargin
         Using.resource(conn.prepareStatement(sql)) { ps =>
           ps.setString(1, token.trim)
           Using.resource(ps.executeQuery()) { rs =>
@@ -208,13 +212,17 @@ object Database:
     }
 
   private def mapUser(rs: ResultSet): User =
+    val active =
+      try rs.getBoolean("is_active")
+      catch case _: Exception => true
     User(
       id          = rs.getLong("id"),
       email       = Option(rs.getString("email")).getOrElse(""),
       username    = rs.getString("username"),
       displayName = rs.getString("display_name"),
       role        = Option(rs.getString("role")).getOrElse("member"),
-      createdAt   = rs.getTimestamp("created_at").toInstant.toString.take(10)
+      createdAt   = rs.getTimestamp("created_at").toInstant.toString.take(10),
+      isActive    = active
     )
 
   def listProducts(userId: Long): List[Product] =
@@ -555,7 +563,7 @@ object Database:
   def listAllMembers(): List[User] =
     withConnection { conn =>
       val sql =
-        """SELECT id, COALESCE(email, username) AS email, username, display_name, role, created_at
+        """SELECT id, COALESCE(email, username) AS email, username, display_name, role, is_active, created_at
           |FROM users
           |WHERE role = 'member'
           |ORDER BY id ASC""".stripMargin
@@ -568,6 +576,23 @@ object Database:
       }
     }
 
+  private def toEnrichedProducts(products: List[Product], harvests: List[Harvest], sales: List[Sale]): List[EnrichedProduct] =
+    val _ = InventoryService.enrichProducts(products, harvests, sales)
+    products.map { p =>
+      val st = InventoryService.stock(p.id, harvests, sales)
+      EnrichedProduct(
+        id         = p.id,
+        userId     = p.userId,
+        name       = p.name,
+        category   = p.category,
+        unit       = p.unit,
+        pricePerKg = p.pricePerKg,
+        minStock   = p.minStock,
+        stock      = st,
+        lowStock   = st <= p.minStock
+      )
+    }
+
   def getAdminOverview(): AdminOverviewResponse =
     val members = listAllMembers()
     val summaries = members.map { m =>
@@ -575,7 +600,7 @@ object Database:
       val harvests = listHarvests(m.id)
       val sales    = listSales(m.id)
       val costs    = listCosts(m.id)
-      val enriched = InventoryService.enrichProducts(products, harvests, sales)
+      val enriched = toEnrichedProducts(products, harvests, sales)
       MemberMonitorSummary(
         userId         = m.id,
         email          = m.email,
@@ -583,6 +608,7 @@ object Database:
         displayName    = m.displayName,
         role           = m.role,
         createdAt      = m.createdAt,
+        isActive       = m.isActive,
         productCount   = products.size,
         totalStockKg   = enriched.map(_.stock).sum,
         totalHarvestKg = harvests.map(_.quantityKg).sum,
@@ -605,22 +631,42 @@ object Database:
   def getAdminMemberDetail(memberId: Long): Either[String, AdminMemberDetailResponse] =
     withConnection { conn =>
       val sql =
-        """SELECT id, COALESCE(email, username) AS email, username, display_name, role, created_at
+        """SELECT id, COALESCE(email, username) AS email, username, display_name, role, is_active, created_at
           |FROM users WHERE id = ? AND role = 'member'""".stripMargin
       Using.resource(conn.prepareStatement(sql)) { ps =>
         ps.setLong(1, memberId)
         Using.resource(ps.executeQuery()) { rs =>
           if !rs.next() then Left("Akun anggota tidak ditemukan.")
           else
-            val member   = mapUser(rs)
-            val products = listProducts(member.id)
-            val harvests = listHarvests(member.id)
-            val sales    = listSales(member.id)
-            val costs    = listCosts(member.id)
-            val enriched = InventoryService.enrichProducts(products, harvests, sales)
-            Right(AdminMemberDetailResponse(member, enriched, harvests, sales, costs))
+            val member = mapUser(rs)
+            if !member.isActive then Left("Akun anggota sedang nonaktif. Aktifkan terlebih dahulu untuk melihat data dan laporan.")
+            else
+              val products = listProducts(member.id)
+              val harvests = listHarvests(member.id)
+              val sales    = listSales(member.id)
+              val costs    = listCosts(member.id)
+              val enriched = toEnrichedProducts(products, harvests, sales)
+              Right(AdminMemberDetailResponse(member, enriched, harvests, sales, costs))
         }
       }
+    }
+
+  def setMemberActiveStatus(memberId: Long, active: Boolean): Either[String, Unit] =
+    withConnection { conn =>
+      val updateSql = "UPDATE users SET is_active = ? WHERE id = ? AND role = 'member'"
+      val updated = Using.resource(conn.prepareStatement(updateSql)) { ps =>
+        ps.setBoolean(1, active)
+        ps.setLong(2, memberId)
+        ps.executeUpdate()
+      }
+      if updated == 0 then Left("Akun anggota tidak ditemukan.")
+      else
+        if !active then
+          Using.resource(conn.prepareStatement("DELETE FROM sessions WHERE user_id = ?")) { ps =>
+            ps.setLong(1, memberId)
+            ps.executeUpdate()
+          }
+        Right(())
     }
 
   def adminResetMemberPassword(memberId: Long, newPassword: String): Either[String, Unit] =
