@@ -16,12 +16,17 @@ class AdminController extends Routes:
   ): DashboardSummary =
     val ymPrefix = f"$year%04d-$month%02d"
 
+    val periodProducts = products.filter { p =>
+      val d = Option(p.date).getOrElse("").trim
+      d.startsWith(ymPrefix)
+    }
+
     val harvestMonth = harvests.filter(_.date.startsWith(ymPrefix)).map(_.quantityKg).sum
     val soldMonth    = sales.filter(_.date.startsWith(ymPrefix)).map(_.quantityKg).sum
     val revMonth     = sales.filter(_.date.startsWith(ymPrefix)).map(_.totalPrice).sum
     val costMonth    = costs.filter(_.date.startsWith(ymPrefix)).map(_.amount).sum
 
-    val stockTotal = products.map(p => InventoryService.stock(p.id, harvests, sales)).sum
+    val stockTotal = periodProducts.map(p => InventoryService.stock(p.id, harvests, sales)).sum
 
     val annual = (1 to 12).map { m =>
       val pfx = f"$year%04d-$m%02d"
@@ -30,7 +35,7 @@ class AdminController extends Routes:
     }.toList
 
     DashboardSummary(
-      productCount  = products.size,
+      productCount  = periodProducts.size,
       stock         = stockTotal,
       harvest       = harvestMonth,
       sold          = soldMonth,

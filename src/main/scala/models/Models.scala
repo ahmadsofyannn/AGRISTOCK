@@ -41,7 +41,8 @@ case class Product(
   category: String,
   unit: String,
   pricePerKg: Double,
-  minStock: Double
+  minStock: Double,
+  date: String = ""
 ) derives ReadWriter
 
 case class ProductWithStock(
@@ -53,7 +54,8 @@ case class ProductWithStock(
   pricePerKg: Double,
   minStock: Double,
   stock: Double,
-  lowStock: Boolean
+  lowStock: Boolean,
+  date: String = ""
 ) derives ReadWriter
 
 case class EnrichedProduct(
@@ -65,14 +67,16 @@ case class EnrichedProduct(
   pricePerKg: Double,
   minStock: Double,
   stock: Double,
-  lowStock: Boolean
+  lowStock: Boolean,
+  date: String = ""
 ) derives ReadWriter
 
 case class ProductRequest(
   name: String,
   category: String,
   pricePerKg: Double,
-  minStock: Double = 5.0
+  minStock: Double = 5.0,
+  date: String = ""
 ) derives ReadWriter
 
 case class Harvest(

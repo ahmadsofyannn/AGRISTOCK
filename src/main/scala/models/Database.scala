@@ -6,7 +6,7 @@ import services.{InventoryService, ValidationService}
 
 import java.nio.file.{Files, Paths}
 import java.sql.{Connection, ResultSet, Timestamp}
-import java.time.Instant
+import java.time.{Instant, LocalDate}
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import scala.collection.mutable.ListBuffer
@@ -82,6 +82,7 @@ object Database:
         }
         stmt.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE")
         stmt.execute("UPDATE users SET is_active = TRUE WHERE is_active IS NULL")
+        stmt.execute("ALTER TABLE products ADD COLUMN IF NOT EXISTS date VARCHAR(20) NOT NULL DEFAULT ''")
       }
       ensureDefaultAdmin(conn)
     }
@@ -225,68 +226,83 @@ object Database:
       isActive    = active
     )
 
+  private def mapProduct(rs: ResultSet): Product =
+    val d =
+      try Option(rs.getString("date")).getOrElse("")
+      catch case _: Exception => ""
+    Product(
+      id         = rs.getLong("id"),
+      userId     = rs.getLong("user_id"),
+      name       = rs.getString("name"),
+      category   = rs.getString("category"),
+      unit       = rs.getString("unit"),
+      pricePerKg = rs.getDouble("price_per_kg"),
+      minStock   = rs.getDouble("min_stock"),
+      date       = d
+    )
+
   def listProducts(userId: Long): List[Product] =
     withConnection { conn =>
-      val sql = "SELECT id, user_id, name, category, unit, price_per_kg, min_stock FROM products WHERE user_id = ? ORDER BY id DESC"
+      val sql = "SELECT id, user_id, name, category, unit, price_per_kg, min_stock, date FROM products WHERE user_id = ? ORDER BY id DESC"
       Using.resource(conn.prepareStatement(sql)) { ps =>
         ps.setLong(1, userId)
         Using.resource(ps.executeQuery()) { rs =>
           val buf = ListBuffer.empty[Product]
-          while rs.next() do
-            buf += Product(
-              rs.getLong("id"),
-              rs.getLong("user_id"),
-              rs.getString("name"),
-              rs.getString("category"),
-              rs.getString("unit"),
-              rs.getDouble("price_per_kg"),
-              rs.getDouble("min_stock")
-            )
+          while rs.next() do buf += mapProduct(rs)
           buf.toList
         }
       }
     }
 
   def createProduct(userId: Long, req: ProductRequest): Product =
+    val cleanDate =
+      if req.date != null && req.date.trim.nonEmpty then req.date.trim
+      else LocalDate.now().toString
     withConnection { conn =>
       val sql =
-        """INSERT INTO products (user_id, name, category, unit, price_per_kg, min_stock)
-          |VALUES (?, ?, ?, 'kg', ?, ?)
-          |RETURNING id, user_id, name, category, unit, price_per_kg, min_stock""".stripMargin
+        """INSERT INTO products (user_id, name, category, unit, price_per_kg, min_stock, date)
+          |VALUES (?, ?, ?, 'kg', ?, ?, ?)
+          |RETURNING id, user_id, name, category, unit, price_per_kg, min_stock, date""".stripMargin
       Using.resource(conn.prepareStatement(sql)) { ps =>
         ps.setLong(1, userId)
         ps.setString(2, req.name.trim)
         ps.setString(3, req.category.trim)
         ps.setDouble(4, req.pricePerKg)
         ps.setDouble(5, req.minStock)
+        ps.setString(6, cleanDate)
         Using.resource(ps.executeQuery()) { rs =>
           rs.next()
-          Product(
-            rs.getLong("id"),
-            rs.getLong("user_id"),
-            rs.getString("name"),
-            rs.getString("category"),
-            rs.getString("unit"),
-            rs.getDouble("price_per_kg"),
-            rs.getDouble("min_stock")
-          )
+          mapProduct(rs)
         }
       }
     }
 
   def updateProduct(userId: Long, productId: Long, req: ProductRequest): Either[String, Unit] =
     withConnection { conn =>
+      val existingDate = Using.resource(conn.prepareStatement("SELECT date FROM products WHERE id = ? AND user_id = ?")) { ps =>
+        ps.setLong(1, productId)
+        ps.setLong(2, userId)
+        Using.resource(ps.executeQuery()) { rs =>
+          if rs.next() then Option(rs.getString("date")).getOrElse("") else ""
+        }
+      }
+      val finalDate =
+        if req.date != null && req.date.trim.nonEmpty then req.date.trim
+        else if existingDate.nonEmpty then existingDate
+        else LocalDate.now().toString
+
       val sql =
         """UPDATE products
-          |SET name = ?, category = ?, price_per_kg = ?, min_stock = ?
+          |SET name = ?, category = ?, price_per_kg = ?, min_stock = ?, date = ?
           |WHERE id = ? AND user_id = ?""".stripMargin
       Using.resource(conn.prepareStatement(sql)) { ps =>
         ps.setString(1, req.name.trim)
         ps.setString(2, req.category.trim)
         ps.setDouble(3, req.pricePerKg)
         ps.setDouble(4, req.minStock)
-        ps.setLong(5, productId)
-        ps.setLong(6, userId)
+        ps.setString(5, finalDate)
+        ps.setLong(6, productId)
+        ps.setLong(7, userId)
         if ps.executeUpdate() > 0 then Right(()) else Left("Produk tidak ditemukan.")
       }
     }
@@ -589,7 +605,8 @@ object Database:
         pricePerKg = p.pricePerKg,
         minStock   = p.minStock,
         stock      = st,
-        lowStock   = st <= p.minStock
+        lowStock   = st <= p.minStock,
+        date       = p.date
       )
     }
 
