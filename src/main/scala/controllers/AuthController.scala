@@ -30,6 +30,11 @@ object AuthHelper:
     Cookie("agristock_token", token, path = "/", maxAge = maxAgeSeconds, httpOnly = true)
 
 class AuthController extends Routes:
+  private def currentUserResponse(req: Request): Response[String] =
+    AuthHelper.requireUser(req) match
+      case Right(user) => Response(write(user), statusCode = 200)
+      case Left(resp)  => resp
+
   @post("/api/register")
   def register(req: Request): Response[String] =
     try
@@ -77,15 +82,9 @@ class AuthController extends Routes:
     )
 
   @get("/api/session")
-  def session(req: Request): Response[String] =
-    AuthHelper.requireUser(req) match
-      case Right(user) => Response(write(user), statusCode = 200)
-      case Left(resp)  => resp
+  def session(req: Request): Response[String] = currentUserResponse(req)
 
   @get("/api/me")
-  def me(req: Request): Response[String] =
-    AuthHelper.requireUser(req) match
-      case Right(user) => Response(write(user), statusCode = 200)
-      case Left(resp)  => resp
+  def me(req: Request): Response[String] = currentUserResponse(req)
 
   initialize()

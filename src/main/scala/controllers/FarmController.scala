@@ -3,9 +3,24 @@ package controllers
 import cask.*
 import models.*
 import services.{InventoryService, ReportService, ValidationService}
-import upickle.default.{read, write}
+import upickle.default.{Reader, read, write}
 
 class FarmController extends Routes:
+  private def withValidatedBody[T: Reader](
+    req: Request,
+    validator: T => Either[String, Unit],
+    invalidJsonMsg: String
+  )(action: (User, T) => Response[String]): Response[String] =
+    AuthHelper.requireUser(req) match
+      case Left(resp) => resp
+      case Right(user) =>
+        try
+          val body = read[T](req.text())
+          validator(body) match
+            case Left(err) => AuthHelper.errResp(err, 400)
+            case Right(_)  => action(user, body)
+        catch
+          case _: Exception => AuthHelper.errResp(invalidJsonMsg, 400)
 
   @get("/api/dashboard/:year/:month")
   def getDashboard(year: Int, month: Int, req: Request): Response[String] =
@@ -32,34 +47,17 @@ class FarmController extends Routes:
 
   @post("/api/products")
   def postProduct(req: Request): Response[String] =
-    AuthHelper.requireUser(req) match
-      case Left(resp) => resp
-      case Right(user) =>
-        try
-          val body = read[ProductRequest](req.text())
-          ValidationService.validateProduct(body) match
-            case Left(err) => AuthHelper.errResp(err, 400)
-            case Right(_) =>
-              val created = Database.createProduct(user.id, body)
-              Response(write(created), statusCode = 200)
-        catch
-          case _: Exception => AuthHelper.errResp("Data produk tidak valid.", 400)
+    withValidatedBody[ProductRequest](req, ValidationService.validateProduct, "Data produk tidak valid.") { (user, body) =>
+      Response(write(Database.createProduct(user.id, body)), statusCode = 200)
+    }
 
   @put("/api/products/:id")
   def putProduct(id: Long, req: Request): Response[String] =
-    AuthHelper.requireUser(req) match
-      case Left(resp) => resp
-      case Right(user) =>
-        try
-          val body = read[ProductRequest](req.text())
-          ValidationService.validateProduct(body) match
-            case Left(err) => AuthHelper.errResp(err, 400)
-            case Right(_) =>
-              Database.updateProduct(user.id, id, body) match
-                case Right(_)  => Response(write(MessageResponse("Produk berhasil diperbarui.")), statusCode = 200)
-                case Left(err) => AuthHelper.errResp(err, 400)
-        catch
-          case _: Exception => AuthHelper.errResp("Data produk tidak valid.", 400)
+    withValidatedBody[ProductRequest](req, ValidationService.validateProduct, "Data produk tidak valid.") { (user, body) =>
+      Database.updateProduct(user.id, id, body) match
+        case Right(_)  => Response(write(MessageResponse("Produk berhasil diperbarui.")), statusCode = 200)
+        case Left(err) => AuthHelper.errResp(err, 400)
+    }
 
   @delete("/api/products/:id")
   def delProduct(id: Long, req: Request): Response[String] =
@@ -78,35 +76,19 @@ class FarmController extends Routes:
 
   @post("/api/harvests")
   def postHarvest(req: Request): Response[String] =
-    AuthHelper.requireUser(req) match
-      case Left(resp) => resp
-      case Right(user) =>
-        try
-          val body = read[HarvestRequest](req.text())
-          ValidationService.validateHarvest(body) match
-            case Left(err) => AuthHelper.errResp(err, 400)
-            case Right(_) =>
-              Database.createHarvest(user.id, body) match
-                case Right(_)  => Response(write(MessageResponse("Data panen berhasil dicatat.")), statusCode = 200)
-                case Left(err) => AuthHelper.errResp(err, 400)
-        catch
-          case _: Exception => AuthHelper.errResp("Data panen tidak valid.", 400)
+    withValidatedBody[HarvestRequest](req, ValidationService.validateHarvest, "Data panen tidak valid.") { (user, body) =>
+      Database.createHarvest(user.id, body) match
+        case Right(_)  => Response(write(MessageResponse("Data panen berhasil dicatat.")), statusCode = 200)
+        case Left(err) => AuthHelper.errResp(err, 400)
+    }
 
   @put("/api/harvests/:id")
   def putHarvest(id: Long, req: Request): Response[String] =
-    AuthHelper.requireUser(req) match
-      case Left(resp) => resp
-      case Right(user) =>
-        try
-          val body = read[HarvestRequest](req.text())
-          ValidationService.validateHarvest(body) match
-            case Left(err) => AuthHelper.errResp(err, 400)
-            case Right(_) =>
-              Database.updateHarvest(user.id, id, body) match
-                case Right(_)  => Response(write(MessageResponse("Data panen berhasil diperbarui.")), statusCode = 200)
-                case Left(err) => AuthHelper.errResp(err, 400)
-        catch
-          case _: Exception => AuthHelper.errResp("Data panen tidak valid.", 400)
+    withValidatedBody[HarvestRequest](req, ValidationService.validateHarvest, "Data panen tidak valid.") { (user, body) =>
+      Database.updateHarvest(user.id, id, body) match
+        case Right(_)  => Response(write(MessageResponse("Data panen berhasil diperbarui.")), statusCode = 200)
+        case Left(err) => AuthHelper.errResp(err, 400)
+    }
 
   @delete("/api/harvests/:id")
   def delHarvest(id: Long, req: Request): Response[String] =
@@ -125,35 +107,19 @@ class FarmController extends Routes:
 
   @post("/api/sales")
   def postSale(req: Request): Response[String] =
-    AuthHelper.requireUser(req) match
-      case Left(resp) => resp
-      case Right(user) =>
-        try
-          val body = read[SaleRequest](req.text())
-          if !ValidationService.isValidDate(body.date) || body.quantityKg <= 0 then
-            AuthHelper.errResp("Tanggal atau jumlah penjualan tidak valid.", 400)
-          else
-            Database.createSale(user.id, body) match
-              case Right(_)  => Response(write(MessageResponse("Transaksi penjualan berhasil dicatat.")), statusCode = 200)
-              case Left(err) => AuthHelper.errResp(err, 400)
-        catch
-          case _: Exception => AuthHelper.errResp("Data penjualan tidak valid.", 400)
+    withValidatedBody[SaleRequest](req, ValidationService.validateSale, "Data penjualan tidak valid.") { (user, body) =>
+      Database.createSale(user.id, body) match
+        case Right(_)  => Response(write(MessageResponse("Transaksi penjualan berhasil dicatat.")), statusCode = 200)
+        case Left(err) => AuthHelper.errResp(err, 400)
+    }
 
   @put("/api/sales/:id")
   def putSale(id: Long, req: Request): Response[String] =
-    AuthHelper.requireUser(req) match
-      case Left(resp) => resp
-      case Right(user) =>
-        try
-          val body = read[SaleRequest](req.text())
-          if !ValidationService.isValidDate(body.date) || body.quantityKg <= 0 then
-            AuthHelper.errResp("Tanggal atau jumlah penjualan tidak valid.", 400)
-          else
-            Database.updateSale(user.id, id, body) match
-              case Right(_)  => Response(write(MessageResponse("Transaksi penjualan berhasil diperbarui.")), statusCode = 200)
-              case Left(err) => AuthHelper.errResp(err, 400)
-        catch
-          case _: Exception => AuthHelper.errResp("Data penjualan tidak valid.", 400)
+    withValidatedBody[SaleRequest](req, ValidationService.validateSale, "Data penjualan tidak valid.") { (user, body) =>
+      Database.updateSale(user.id, id, body) match
+        case Right(_)  => Response(write(MessageResponse("Transaksi penjualan berhasil diperbarui.")), statusCode = 200)
+        case Left(err) => AuthHelper.errResp(err, 400)
+    }
 
   @delete("/api/sales/:id")
   def delSale(id: Long, req: Request): Response[String] =
@@ -172,18 +138,10 @@ class FarmController extends Routes:
 
   @post("/api/costs")
   def postCost(req: Request): Response[String] =
-    AuthHelper.requireUser(req) match
-      case Left(resp) => resp
-      case Right(user) =>
-        try
-          val body = read[CostRequest](req.text())
-          ValidationService.validateCost(body) match
-            case Left(err) => AuthHelper.errResp(err, 400)
-            case Right(_) =>
-              Database.createCost(user.id, body)
-              Response(write(MessageResponse("Biaya usaha berhasil dicatat.")), statusCode = 200)
-        catch
-          case _: Exception => AuthHelper.errResp("Data biaya tidak valid.", 400)
+    withValidatedBody[CostRequest](req, ValidationService.validateCost, "Data biaya tidak valid.") { (user, body) =>
+      Database.createCost(user.id, body)
+      Response(write(MessageResponse("Biaya usaha berhasil dicatat.")), statusCode = 200)
+    }
 
   @delete("/api/costs/:id")
   def delCost(id: Long, req: Request): Response[String] =

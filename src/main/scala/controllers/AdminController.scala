@@ -2,11 +2,18 @@ package controllers
 
 import cask.*
 import models.*
-import services.InventoryService
+import services.{InventoryService, ReportService}
 import upickle.default.{read, write}
 
 class AdminController extends Routes:
-  private def buildDashboard(
+  private def toProductWithStock(
+    products: List[Product],
+    harvests: List[Harvest],
+    sales: List[Sale]
+  ): List[ProductWithStock] =
+    InventoryService.enrichProducts(products, harvests, sales)
+
+  private def buildMemberDashboard(
     year: Int,
     month: Int,
     products: List[Product],
@@ -15,55 +22,32 @@ class AdminController extends Routes:
     costs: List[Cost]
   ): DashboardSummary =
     val ymPrefix = f"$year%04d-$month%02d"
-
-    val periodProducts = products.filter { p =>
-      val d = Option(p.date).getOrElse("").trim
-      d.startsWith(ymPrefix)
-    }
-
-    val harvestMonth = harvests.filter(_.date.startsWith(ymPrefix)).map(_.quantityKg).sum
-    val soldMonth    = sales.filter(_.date.startsWith(ymPrefix)).map(_.quantityKg).sum
-    val revMonth     = sales.filter(_.date.startsWith(ymPrefix)).map(_.totalPrice).sum
-    val costMonth    = costs.filter(_.date.startsWith(ymPrefix)).map(_.amount).sum
-
-    val stockTotal = periodProducts.map(p => InventoryService.stock(p.id, harvests, sales)).sum
-
-    val annual = (1 to 12).map { m =>
-      val pfx = f"$year%04d-$m%02d"
-      val r   = sales.filter(_.date.startsWith(pfx)).map(_.totalPrice).sum
-      MonthlyRevenuePoint(m, r)
-    }.toList
-
+    val enriched = toProductWithStock(products, harvests, sales)
+    val periodProducts = enriched.filter(_.date.trim.startsWith(ymPrefix))
+    val base = ReportService.buildDashboard(periodProducts, harvests, sales, costs, year, month)
     DashboardSummary(
-      productCount  = periodProducts.size,
-      stock         = stockTotal,
-      harvest       = harvestMonth,
-      sold          = soldMonth,
-      revenue       = revMonth,
-      netRevenue    = revMonth - costMonth,
-      annualRevenue = annual
+      productCount  = base.productCount,
+      stock         = base.stock,
+      harvest       = base.harvest,
+      sold          = base.sold,
+      revenue       = base.revenue,
+      netRevenue    = base.netRevenue,
+      annualRevenue = base.annualRevenue.map(pt => MonthlyRevenuePoint(pt.month, pt.revenue))
     )
 
-  private def buildReport(
+  private def buildMemberReport(
     products: List[Product],
     harvests: List[Harvest],
     sales: List[Sale],
     costs: List[Cost]
   ): BusinessReport =
-    val totalRev  = sales.map(_.totalPrice).sum
-    val totalCost = costs.map(_.amount).sum
-    val rows = products.map { p =>
-      val h  = harvests.filter(_.productId == p.id).map(_.quantityKg).sum
-      val s  = sales.filter(_.productId == p.id).map(_.quantityKg).sum
-      val r  = sales.filter(_.productId == p.id).map(_.totalPrice).sum
-      val st = InventoryService.stock(p.id, harvests, sales)
-      ProductReportRow(p.id, p.name, h, s, st, r)
-    }
+    val enriched = toProductWithStock(products, harvests, sales)
+    val base = ReportService.buildReport(enriched, harvests, sales, costs)
     BusinessReport(
-      revenue  = totalRev,
-      cost     = totalCost,
-      profit   = totalRev - totalCost,
-      products = rows
+      revenue  = base.revenue,
+      cost     = base.cost,
+      profit   = base.profit,
+      products = base.products
     )
 
   @get("/api/admin/overview")
@@ -89,11 +73,12 @@ class AdminController extends Routes:
         Database.getAdminMemberDetail(id) match
           case Left(err) => AuthHelper.errResp(err, 403)
           case Right(detail) =>
-            val y = if year >= 1 && year <= 9999 then year else java.time.LocalDate.now().getYear
-            val m = if month >= 1 && month <= 12 then month else java.time.LocalDate.now().getMonthValue
+            val now = java.time.LocalDate.now()
+            val y = if year >= 1 && year <= 9999 then year else now.getYear
+            val m = if month >= 1 && month <= 12 then month else now.getMonthValue
             val rawProducts = Database.listProducts(id)
-            val dash = buildDashboard(y, m, rawProducts, detail.harvests, detail.sales, detail.costs)
-            val rep  = buildReport(rawProducts, detail.harvests, detail.sales, detail.costs)
+            val dash = buildMemberDashboard(y, m, rawProducts, detail.harvests, detail.sales, detail.costs)
+            val rep  = buildMemberReport(rawProducts, detail.harvests, detail.sales, detail.costs)
             Response(
               write(
                 AdminMemberSummaryResponse(

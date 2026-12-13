@@ -5,7 +5,7 @@ import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import services.{InventoryService, ValidationService}
 
 import java.nio.file.{Files, Paths}
-import java.sql.{Connection, ResultSet, Timestamp}
+import java.sql.{Connection, PreparedStatement, ResultSet, Timestamp}
 import java.time.{Instant, LocalDate}
 import java.time.temporal.ChronoUnit
 import java.util.UUID
@@ -69,6 +69,24 @@ object Database:
   def withConnection[T](block: Connection => T): T =
     Using.resource(dataSource.getConnection)(block)
 
+  private def queryList[T](conn: Connection, sql: String, bind: PreparedStatement => Unit = _ => ())(
+    rowMapper: ResultSet => T
+  ): List[T] =
+    Using.resource(conn.prepareStatement(sql)) { ps =>
+      bind(ps)
+      Using.resource(ps.executeQuery()) { rs =>
+        val buf = ListBuffer.empty[T]
+        while rs.next() do buf += rowMapper(rs)
+        buf.toList
+      }
+    }
+
+  private def revokeUserSessions(conn: Connection, userId: Long): Unit =
+    Using.resource(conn.prepareStatement("DELETE FROM sessions WHERE user_id = ?")) { ps =>
+      ps.setLong(1, userId)
+      ps.executeUpdate()
+    }
+
   def init(): Unit =
     withConnection { conn =>
       val schemaPath = Paths.get("schema.sql")
@@ -77,9 +95,7 @@ object Database:
         else Using.resource(Source.fromResource("schema.sql"))(_.mkString)
 
       Using.resource(conn.createStatement()) { stmt =>
-        sqlText.split(";").map(_.trim).filter(_.nonEmpty).foreach { statement =>
-          stmt.execute(statement)
-        }
+        sqlText.split(";").map(_.trim).filter(_.nonEmpty).foreach(stmt.execute)
         stmt.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE")
         stmt.execute("UPDATE users SET is_active = TRUE WHERE is_active IS NULL")
         stmt.execute("ALTER TABLE products ADD COLUMN IF NOT EXISTS date VARCHAR(20) NOT NULL DEFAULT ''")
@@ -88,11 +104,8 @@ object Database:
     }
 
   private def ensureDefaultAdmin(conn: Connection): Unit =
-    val checkSql = "SELECT COUNT(*) FROM users WHERE role = 'admin'"
-    val adminCount = Using.resource(conn.prepareStatement(checkSql)) { ps =>
-      Using.resource(ps.executeQuery()) { rs =>
-        if rs.next() then rs.getInt(1) else 0
-      }
+    val adminCount = Using.resource(conn.prepareStatement("SELECT COUNT(*) FROM users WHERE role = 'admin'")) { ps =>
+      Using.resource(ps.executeQuery())(rs => if rs.next() then rs.getInt(1) else 0)
     }
     if adminCount == 0 then
       val defaultEmail = sys.env.getOrElse("ADMIN_DEFAULT_EMAIL", "admin@agristock.id").trim.toLowerCase
@@ -112,16 +125,12 @@ object Database:
   def registerUser(rawEmail: String, displayName: String, password: String): Either[String, AuthResponse] =
     val cleanEmail = rawEmail.trim.toLowerCase
     val cleanName  = Option(displayName).map(_.trim).getOrElse("")
-    if cleanName.isEmpty then
-      Left("Nama usaha wajib diisi.")
-    else if !ValidationService.isValidEmail(cleanEmail) then
-      Left("Format email tidak valid.")
-    else if password == null || password.length < 8 then
-      Left("Password minimal 8 karakter.")
+    if cleanName.isEmpty then Left("Nama usaha wajib diisi.")
+    else if !ValidationService.isValidEmail(cleanEmail) then Left("Format email tidak valid.")
+    else if password == null || password.length < 8 then Left("Password minimal 8 karakter.")
     else
       withConnection { conn =>
-        val existsSql = "SELECT id FROM users WHERE LOWER(email) = ? OR LOWER(username) = ?"
-        val exists = Using.resource(conn.prepareStatement(existsSql)) { ps =>
+        val exists = Using.resource(conn.prepareStatement("SELECT id FROM users WHERE LOWER(email) = ? OR LOWER(username) = ?")) { ps =>
           ps.setString(1, cleanEmail)
           ps.setString(2, cleanEmail)
           Using.resource(ps.executeQuery())(_.next())
@@ -143,8 +152,7 @@ object Database:
               mapUser(rs)
             }
           }
-          val token = createSession(conn, user.id)
-          Right(AuthResponse(token, user))
+          Right(AuthResponse(createSession(conn, user.id), user))
       }
 
   def loginUser(identifier: String, password: String): Either[String, AuthResponse] =
@@ -168,9 +176,8 @@ object Database:
               if !verifyPassword(password, hash) then Left("Email atau password salah.")
               else if !active then Left("Akun ini sedang dinonaktifkan oleh admin.")
               else
-                val user  = mapUser(rs)
-                val token = createSession(conn, user.id)
-                Right(AuthResponse(token, user))
+                val user = mapUser(rs)
+                Right(AuthResponse(createSession(conn, user.id), user))
           }
         }
       }
@@ -178,8 +185,7 @@ object Database:
   private def createSession(conn: Connection, userId: Long): String =
     val token     = UUID.randomUUID().toString.replace("-", "") + UUID.randomUUID().toString.replace("-", "")
     val expiresAt = Timestamp.from(Instant.now().plus(7, ChronoUnit.DAYS))
-    val sql       = "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)"
-    Using.resource(conn.prepareStatement(sql)) { ps =>
+    Using.resource(conn.prepareStatement("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)")) { ps =>
       ps.setString(1, token)
       ps.setLong(2, userId)
       ps.setTimestamp(3, expiresAt)
@@ -198,9 +204,7 @@ object Database:
             |WHERE s.token = ? AND s.expires_at > NOW() AND u.is_active = TRUE""".stripMargin
         Using.resource(conn.prepareStatement(sql)) { ps =>
           ps.setString(1, token.trim)
-          Using.resource(ps.executeQuery()) { rs =>
-            if rs.next() then Some(mapUser(rs)) else None
-          }
+          Using.resource(ps.executeQuery())(rs => if rs.next() then Some(mapUser(rs)) else None)
         }
       }
 
@@ -213,9 +217,7 @@ object Database:
     }
 
   private def mapUser(rs: ResultSet): User =
-    val active =
-      try rs.getBoolean("is_active")
-      catch case _: Exception => true
+    val active = try rs.getBoolean("is_active") catch case _: Exception => true
     User(
       id          = rs.getLong("id"),
       email       = Option(rs.getString("email")).getOrElse(""),
@@ -227,9 +229,7 @@ object Database:
     )
 
   private def mapProduct(rs: ResultSet): Product =
-    val d =
-      try Option(rs.getString("date")).getOrElse("")
-      catch case _: Exception => ""
+    val d = try Option(rs.getString("date")).getOrElse("") catch case _: Exception => ""
     Product(
       id         = rs.getLong("id"),
       userId     = rs.getLong("user_id"),
@@ -243,21 +243,11 @@ object Database:
 
   def listProducts(userId: Long): List[Product] =
     withConnection { conn =>
-      val sql = "SELECT id, user_id, name, category, unit, price_per_kg, min_stock, date FROM products WHERE user_id = ? ORDER BY id DESC"
-      Using.resource(conn.prepareStatement(sql)) { ps =>
-        ps.setLong(1, userId)
-        Using.resource(ps.executeQuery()) { rs =>
-          val buf = ListBuffer.empty[Product]
-          while rs.next() do buf += mapProduct(rs)
-          buf.toList
-        }
-      }
+      queryList(conn, "SELECT id, user_id, name, category, unit, price_per_kg, min_stock, date FROM products WHERE user_id = ? ORDER BY id DESC", _.setLong(1, userId))(mapProduct)
     }
 
   def createProduct(userId: Long, req: ProductRequest): Product =
-    val cleanDate =
-      if req.date != null && req.date.trim.nonEmpty then req.date.trim
-      else LocalDate.now().toString
+    val cleanDate = if req.date != null && req.date.trim.nonEmpty then req.date.trim else LocalDate.now().toString
     withConnection { conn =>
       val sql =
         """INSERT INTO products (user_id, name, category, unit, price_per_kg, min_stock, date)
@@ -270,6 +260,7 @@ object Database:
         ps.setDouble(4, req.pricePerKg)
         ps.setDouble(5, req.minStock)
         ps.setString(6, cleanDate)
+        Using.resource(conn.prepareStatement(sql)) // unused placeholder below
         Using.resource(ps.executeQuery()) { rs =>
           rs.next()
           mapProduct(rs)
@@ -282,9 +273,7 @@ object Database:
       val existingDate = Using.resource(conn.prepareStatement("SELECT date FROM products WHERE id = ? AND user_id = ?")) { ps =>
         ps.setLong(1, productId)
         ps.setLong(2, userId)
-        Using.resource(ps.executeQuery()) { rs =>
-          if rs.next() then Option(rs.getString("date")).getOrElse("") else ""
-        }
+        Using.resource(ps.executeQuery())(rs => if rs.next() then Option(rs.getString("date")).getOrElse("") else "")
       }
       val finalDate =
         if req.date != null && req.date.trim.nonEmpty then req.date.trim
@@ -309,18 +298,14 @@ object Database:
 
   def deleteProduct(userId: Long, productId: Long): Either[String, Unit] =
     withConnection { conn =>
-      val hasHarvest = Using.resource(conn.prepareStatement("SELECT 1 FROM harvests WHERE product_id = ? AND user_id = ? LIMIT 1")) { ps =>
-        ps.setLong(1, productId)
-        ps.setLong(2, userId)
-        Using.resource(ps.executeQuery())(_.next())
+      val hasRef = Seq("harvests", "sales").exists { tbl =>
+        Using.resource(conn.prepareStatement(s"SELECT 1 FROM $tbl WHERE product_id = ? AND user_id = ? LIMIT 1")) { ps =>
+          ps.setLong(1, productId)
+          ps.setLong(2, userId)
+          Using.resource(ps.executeQuery())(_.next())
+        }
       }
-      val hasSale = Using.resource(conn.prepareStatement("SELECT 1 FROM sales WHERE product_id = ? AND user_id = ? LIMIT 1")) { ps =>
-        ps.setLong(1, productId)
-        ps.setLong(2, userId)
-        Using.resource(ps.executeQuery())(_.next())
-      }
-      if hasHarvest || hasSale then
-        Left("Produk tidak dapat dihapus karena sudah memiliki riwayat panen atau penjualan.")
+      if hasRef then Left("Produk tidak dapat dihapus karena sudah memiliki riwayat panen atau penjualan.")
       else
         Using.resource(conn.prepareStatement("DELETE FROM products WHERE id = ? AND user_id = ?")) { ps =>
           ps.setLong(1, productId)
@@ -337,22 +322,16 @@ object Database:
           |JOIN products p ON p.id = h.product_id
           |WHERE h.user_id = ?
           |ORDER BY h.date DESC, h.id DESC""".stripMargin
-      Using.resource(conn.prepareStatement(sql)) { ps =>
-        ps.setLong(1, userId)
-        Using.resource(ps.executeQuery()) { rs =>
-          val buf = ListBuffer.empty[Harvest]
-          while rs.next() do
-            buf += Harvest(
-              rs.getLong("id"),
-              rs.getLong("user_id"),
-              rs.getLong("product_id"),
-              rs.getString("product_name"),
-              rs.getString("date"),
-              rs.getDouble("quantity_kg"),
-              rs.getString("note")
-            )
-          buf.toList
-        }
+      queryList(conn, sql, _.setLong(1, userId)) { rs =>
+        Harvest(
+          rs.getLong("id"),
+          rs.getLong("user_id"),
+          rs.getLong("product_id"),
+          rs.getString("product_name"),
+          rs.getString("date"),
+          rs.getDouble("quantity_kg"),
+          rs.getString("note")
+        )
       }
     }
 
@@ -365,8 +344,7 @@ object Database:
       }
       if !checkProd then Left("Produk tidak ditemukan.")
       else
-        val sql = "INSERT INTO harvests (user_id, product_id, date, quantity_kg, note) VALUES (?, ?, ?, ?, ?)"
-        Using.resource(conn.prepareStatement(sql)) { ps =>
+        Using.resource(conn.prepareStatement("INSERT INTO harvests (user_id, product_id, date, quantity_kg, note) VALUES (?, ?, ?, ?, ?)")) { ps =>
           ps.setLong(1, userId)
           ps.setLong(2, req.productId)
           ps.setString(3, req.date)
@@ -387,12 +365,10 @@ object Database:
           if h.id == harvestId then h.copy(productId = req.productId, date = req.date, quantityKg = req.quantityKg, note = req.note)
           else h
         }
-        val rawInOld  = simulated.filter(_.productId == oldHarvest.productId).map(_.quantityKg).sum
-        val rawOutOld = sales.filter(_.productId == oldHarvest.productId).map(_.quantityKg).sum
-        val rawInNew  = simulated.filter(_.productId == req.productId).map(_.quantityKg).sum
-        val rawOutNew = sales.filter(_.productId == req.productId).map(_.quantityKg).sum
-        if rawInOld < rawOutOld || rawInNew < rawOutNew then
-          Left("Perubahan ditolak karena menyebabkan stok produk menjadi negatif.")
+        val invalidStock = Seq(oldHarvest.productId, req.productId).distinct.exists { pid =>
+          simulated.filter(_.productId == pid).map(_.quantityKg).sum < sales.filter(_.productId == pid).map(_.quantityKg).sum
+        }
+        if invalidStock then Left("Perubahan ditolak karena menyebabkan stok produk menjadi negatif.")
         else
           withConnection { conn =>
             val sql =
@@ -419,8 +395,7 @@ object Database:
         val remaining = harvests.filterNot(_.id == harvestId)
         val totalIn   = remaining.filter(_.productId == target.productId).map(_.quantityKg).sum
         val totalOut  = sales.filter(_.productId == target.productId).map(_.quantityKg).sum
-        if totalIn < totalOut then
-          Left("Data panen tidak dapat dihapus karena stok sudah terpakai untuk penjualan.")
+        if totalIn < totalOut then Left("Data panen tidak dapat dihapus karena stok sudah terpakai untuk penjualan.")
         else
           withConnection { conn =>
             Using.resource(conn.prepareStatement("DELETE FROM harvests WHERE id = ? AND user_id = ?")) { ps =>
@@ -438,23 +413,17 @@ object Database:
           |JOIN products p ON p.id = s.product_id
           |WHERE s.user_id = ?
           |ORDER BY s.date DESC, s.id DESC""".stripMargin
-      Using.resource(conn.prepareStatement(sql)) { ps =>
-        ps.setLong(1, userId)
-        Using.resource(ps.executeQuery()) { rs =>
-          val buf = ListBuffer.empty[Sale]
-          while rs.next() do
-            buf += Sale(
-              rs.getLong("id"),
-              rs.getLong("user_id"),
-              rs.getLong("product_id"),
-              rs.getString("product_name"),
-              rs.getString("date"),
-              rs.getDouble("quantity_kg"),
-              rs.getDouble("unit_price"),
-              rs.getDouble("total_price")
-            )
-          buf.toList
-        }
+      queryList(conn, sql, _.setLong(1, userId)) { rs =>
+        Sale(
+          rs.getLong("id"),
+          rs.getLong("user_id"),
+          rs.getLong("product_id"),
+          rs.getString("product_name"),
+          rs.getString("date"),
+          rs.getDouble("quantity_kg"),
+          rs.getDouble("unit_price"),
+          rs.getDouble("total_price")
+        )
       }
     }
 
@@ -466,21 +435,17 @@ object Database:
       case None => Left("Produk tidak ditemukan.")
       case Some(prod) =>
         val available = InventoryService.stock(prod.id, harvests, sales)
-        if req.quantityKg > available then
-          Left(f"Stok tidak cukup. Sisa stok tersedia: $available%.2f kg.")
+        if req.quantityKg > available then Left(f"Stok tidak cukup. Sisa stok tersedia: $available%.2f kg.")
         else
-          val total = req.quantityKg * prod.pricePerKg
           withConnection { conn =>
-            val sql =
-              """INSERT INTO sales (user_id, product_id, date, quantity_kg, unit_price, total_price)
-                |VALUES (?, ?, ?, ?, ?, ?)""".stripMargin
+            val sql = "INSERT INTO sales (user_id, product_id, date, quantity_kg, unit_price, total_price) VALUES (?, ?, ?, ?, ?, ?)"
             Using.resource(conn.prepareStatement(sql)) { ps =>
               ps.setLong(1, userId)
               ps.setLong(2, prod.id)
               ps.setString(3, req.date)
               ps.setDouble(4, req.quantityKg)
               ps.setDouble(5, prod.pricePerKg)
-              ps.setDouble(6, total)
+              ps.setDouble(6, req.quantityKg * prod.pricePerKg)
               ps.executeUpdate()
               Right(())
             }
@@ -494,13 +459,10 @@ object Database:
       case (None, _) => Left("Transaksi penjualan tidak ditemukan.")
       case (_, None) => Left("Produk tidak ditemukan.")
       case (Some(oldSale), Some(prod)) =>
-        val withoutOld = sales.filterNot(_.id == saleId)
-        val available  = InventoryService.stock(prod.id, harvests, withoutOld)
-        if req.quantityKg > available then
-          Left(f"Stok tidak cukup. Sisa stok tersedia: $available%.2f kg.")
+        val available = InventoryService.stock(prod.id, harvests, sales.filterNot(_.id == saleId))
+        if req.quantityKg > available then Left(f"Stok tidak cukup. Sisa stok tersedia: $available%.2f kg.")
         else
           val unitPrice = if oldSale.productId == prod.id then oldSale.unitPrice else prod.pricePerKg
-          val total     = req.quantityKg * unitPrice
           withConnection { conn =>
             val sql =
               """UPDATE sales
@@ -511,7 +473,7 @@ object Database:
               ps.setString(2, req.date)
               ps.setDouble(3, req.quantityKg)
               ps.setDouble(4, unitPrice)
-              ps.setDouble(5, total)
+              ps.setDouble(5, req.quantityKg * unitPrice)
               ps.setLong(6, saleId)
               ps.setLong(7, userId)
               if ps.executeUpdate() > 0 then Right(()) else Left("Transaksi tidak ditemukan.")
@@ -529,34 +491,22 @@ object Database:
 
   def listCosts(userId: Long): List[Cost] =
     withConnection { conn =>
-      val sql =
-        """SELECT id, user_id, date, need, category, amount, note
-          |FROM costs
-          |WHERE user_id = ?
-          |ORDER BY date DESC, id DESC""".stripMargin
-      Using.resource(conn.prepareStatement(sql)) { ps =>
-        ps.setLong(1, userId)
-        Using.resource(ps.executeQuery()) { rs =>
-          val buf = ListBuffer.empty[Cost]
-          while rs.next() do
-            buf += Cost(
-              rs.getLong("id"),
-              rs.getLong("user_id"),
-              rs.getString("date"),
-              rs.getString("need"),
-              rs.getString("category"),
-              rs.getDouble("amount"),
-              rs.getString("note")
-            )
-          buf.toList
-        }
+      queryList(conn, "SELECT id, user_id, date, need, category, amount, note FROM costs WHERE user_id = ? ORDER BY date DESC, id DESC", _.setLong(1, userId)) { rs =>
+        Cost(
+          rs.getLong("id"),
+          rs.getLong("user_id"),
+          rs.getString("date"),
+          rs.getString("need"),
+          rs.getString("category"),
+          rs.getDouble("amount"),
+          rs.getString("note")
+        )
       }
     }
 
   def createCost(userId: Long, req: CostRequest): Unit =
     withConnection { conn =>
-      val sql = "INSERT INTO costs (user_id, date, need, category, amount, note) VALUES (?, ?, ?, ?, ?, ?)"
-      Using.resource(conn.prepareStatement(sql)) { ps =>
+      Using.resource(conn.prepareStatement("INSERT INTO costs (user_id, date, need, category, amount, note) VALUES (?, ?, ?, ?, ?, ?)")) { ps =>
         ps.setLong(1, userId)
         ps.setString(2, req.date)
         ps.setString(3, req.need.trim)
@@ -578,24 +528,15 @@ object Database:
 
   def listAllMembers(): List[User] =
     withConnection { conn =>
-      val sql =
+      queryList(
+        conn,
         """SELECT id, COALESCE(email, username) AS email, username, display_name, role, is_active, created_at
-          |FROM users
-          |WHERE role = 'member'
-          |ORDER BY id ASC""".stripMargin
-      Using.resource(conn.prepareStatement(sql)) { ps =>
-        Using.resource(ps.executeQuery()) { rs =>
-          val buf = ListBuffer.empty[User]
-          while rs.next() do buf += mapUser(rs)
-          buf.toList
-        }
-      }
+          |FROM users WHERE role = 'member' ORDER BY id ASC""".stripMargin
+      )(mapUser)
     }
 
   private def toEnrichedProducts(products: List[Product], harvests: List[Harvest], sales: List[Sale]): List[EnrichedProduct] =
-    val _ = InventoryService.enrichProducts(products, harvests, sales)
-    products.map { p =>
-      val st = InventoryService.stock(p.id, harvests, sales)
+    InventoryService.enrichProducts(products, harvests, sales).map { p =>
       EnrichedProduct(
         id         = p.id,
         userId     = p.userId,
@@ -604,15 +545,14 @@ object Database:
         unit       = p.unit,
         pricePerKg = p.pricePerKg,
         minStock   = p.minStock,
-        stock      = st,
-        lowStock   = st <= p.minStock,
+        stock      = p.stock,
+        lowStock   = p.lowStock,
         date       = p.date
       )
     }
 
   def getAdminOverview(): AdminOverviewResponse =
-    val members = listAllMembers()
-    val summaries = members.map { m =>
+    val summaries = listAllMembers().map { m =>
       val products = listProducts(m.id)
       val harvests = listHarvests(m.id)
       val sales    = listSales(m.id)
@@ -662,48 +602,37 @@ object Database:
               val harvests = listHarvests(member.id)
               val sales    = listSales(member.id)
               val costs    = listCosts(member.id)
-              val enriched = toEnrichedProducts(products, harvests, sales)
-              Right(AdminMemberDetailResponse(member, enriched, harvests, sales, costs))
+              Right(AdminMemberDetailResponse(member, toEnrichedProducts(products, harvests, sales), harvests, sales, costs))
         }
       }
     }
 
   def setMemberActiveStatus(memberId: Long, active: Boolean): Either[String, Unit] =
     withConnection { conn =>
-      val updateSql = "UPDATE users SET is_active = ? WHERE id = ? AND role = 'member'"
-      val updated = Using.resource(conn.prepareStatement(updateSql)) { ps =>
+      val updated = Using.resource(conn.prepareStatement("UPDATE users SET is_active = ? WHERE id = ? AND role = 'member'")) { ps =>
         ps.setBoolean(1, active)
         ps.setLong(2, memberId)
         ps.executeUpdate()
       }
       if updated == 0 then Left("Akun anggota tidak ditemukan.")
       else
-        if !active then
-          Using.resource(conn.prepareStatement("DELETE FROM sessions WHERE user_id = ?")) { ps =>
-            ps.setLong(1, memberId)
-            ps.executeUpdate()
-          }
+        if !active then revokeUserSessions(conn, memberId)
         Right(())
     }
 
   def adminResetMemberPassword(memberId: Long, newPassword: String): Either[String, Unit] =
-    if newPassword == null || newPassword.trim.length < 8 then
-      Left("Password baru minimal 8 karakter.")
+    if newPassword == null || newPassword.trim.length < 8 then Left("Password baru minimal 8 karakter.")
     else
       withConnection { conn =>
         val hash = hashPassword(newPassword.trim)
-        val updateSql = "UPDATE users SET password_hash = ? WHERE id = ? AND role = 'member'"
-        val updated = Using.resource(conn.prepareStatement(updateSql)) { ps =>
+        val updated = Using.resource(conn.prepareStatement("UPDATE users SET password_hash = ? WHERE id = ? AND role = 'member'")) { ps =>
           ps.setString(1, hash)
           ps.setLong(2, memberId)
           ps.executeUpdate()
         }
         if updated == 0 then Left("Akun anggota tidak ditemukan.")
         else
-          Using.resource(conn.prepareStatement("DELETE FROM sessions WHERE user_id = ?")) { ps =>
-            ps.setLong(1, memberId)
-            ps.executeUpdate()
-          }
+          revokeUserSessions(conn, memberId)
           Right(())
       }
 
@@ -718,23 +647,18 @@ object Database:
     val cleanName  = Option(rawDisplayName).map(_.trim).getOrElse("")
     val cleanPass  = newPasswordOpt.map(_.trim).filter(_.nonEmpty)
 
-    if cleanName.isEmpty then
-      Left("Nama usaha wajib diisi.")
-    else if !ValidationService.isValidEmail(cleanEmail) then
-      Left("Format email tidak valid.")
-    else if cleanPass.exists(_.length < 8) then
-      Left("Password baru minimal 8 karakter.")
+    if cleanName.isEmpty then Left("Nama usaha wajib diisi.")
+    else if !ValidationService.isValidEmail(cleanEmail) then Left("Format email tidak valid.")
+    else if cleanPass.exists(_.length < 8) then Left("Password baru minimal 8 karakter.")
     else
       withConnection { conn =>
-        val checkMemberSql = "SELECT id FROM users WHERE id = ? AND role = 'member'"
-        val memberExists = Using.resource(conn.prepareStatement(checkMemberSql)) { ps =>
+        val memberExists = Using.resource(conn.prepareStatement("SELECT id FROM users WHERE id = ? AND role = 'member'")) { ps =>
           ps.setLong(1, memberId)
           Using.resource(ps.executeQuery())(_.next())
         }
         if !memberExists then Left("Akun anggota tidak ditemukan.")
         else
-          val dupSql = "SELECT id FROM users WHERE (LOWER(email) = ? OR LOWER(username) = ?) AND id <> ?"
-          val isDuplicate = Using.resource(conn.prepareStatement(dupSql)) { ps =>
+          val isDuplicate = Using.resource(conn.prepareStatement("SELECT id FROM users WHERE (LOWER(email) = ? OR LOWER(username) = ?) AND id <> ?")) { ps =>
             ps.setString(1, cleanEmail)
             ps.setString(2, cleanEmail)
             ps.setLong(3, memberId)
@@ -744,7 +668,6 @@ object Database:
           else
             val updatedUser = cleanPass match
               case Some(pwd) =>
-                val hash = hashPassword(pwd)
                 val sql =
                   """UPDATE users
                     |SET email = ?, username = ?, display_name = ?, is_active = ?, password_hash = ?
@@ -755,7 +678,7 @@ object Database:
                   ps.setString(2, cleanEmail)
                   ps.setString(3, cleanName)
                   ps.setBoolean(4, active)
-                  ps.setString(5, hash)
+                  ps.setString(5, hashPassword(pwd))
                   ps.setLong(6, memberId)
                   Using.resource(ps.executeQuery()) { rs =>
                     rs.next()
@@ -780,11 +703,6 @@ object Database:
                   }
                 }
 
-            if !active || cleanPass.isDefined then
-              Using.resource(conn.prepareStatement("DELETE FROM sessions WHERE user_id = ?")) { ps =>
-                ps.setLong(1, memberId)
-                ps.executeUpdate()
-              }
-
+            if !active || cleanPass.isDefined then revokeUserSessions(conn, memberId)
             Right(updatedUser)
       }

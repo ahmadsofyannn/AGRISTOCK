@@ -1,67 +1,139 @@
 <!doctype html>
 <html lang="id">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AgriStock — Manajemen Usaha Tani</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<div id="loginScreen" class="login-screen">
-  <div class="login-panel">
-    <div class="brand-mark">A</div><p class="eyebrow">MANAJEMEN USAHA TANI</p>
-    <h1>Selamat datang<br>di AgriStock.</h1><p class="muted">Kelola hasil panen, persediaan, penjualan, dan biaya milik akun Anda secara terpisah.</p>
-    <div class="auth-tabs" style="display:flex;gap:8px;margin-top:20px;flex-wrap:wrap;">
-      <button type="button" id="tabLogin" class="btn primary">Masuk</button>
-      <button type="button" id="tabRegister" class="btn secondary">Daftar Akun</button>
-      <button type="button" id="tabAdmin" class="btn secondary">Admin</button>
+  <section id="loginScreen" class="login-screen" aria-label="Autentikasi AgriStock">
+    <div class="login-panel">
+      <div class="brand-mark" aria-hidden="true">A</div>
+      <p class="eyebrow">MANAJEMEN USAHA TANI</p>
+      <h1>Selamat datang<br>di AgriStock.</h1>
+      <p class="muted">Kelola hasil panen, persediaan, penjualan, dan biaya milik akun Anda secara terpisah.</p>
+
+      <div class="auth-tabs" role="tablist" aria-label="Mode autentikasi">
+        <button type="button" id="tabLogin" class="btn primary" role="tab" aria-selected="true">Masuk</button>
+        <button type="button" id="tabRegister" class="btn secondary" role="tab" aria-selected="false">Daftar Akun</button>
+        <button type="button" id="tabAdmin" class="btn secondary" role="tab" aria-selected="false">Admin</button>
+      </div>
+
+      <form id="loginForm" class="login-form" novalidate>
+        <label id="loginEmailLabel">Email
+          <input type="email" name="email" id="loginEmailInput" placeholder="Masukkan email" autocomplete="email" required>
+        </label>
+        <label>Password
+          <span class="password-wrap">
+            <input id="loginPassword" name="password" type="password" minlength="8" placeholder="Minimal 8 karakter" autocomplete="current-password" required>
+            <button type="button" id="togglePassword" class="password-toggle" aria-label="Tampilkan password">Lihat</button>
+          </span>
+        </label>
+        <button type="submit" id="authSubmitBtn" class="btn primary full">Masuk ke dashboard</button>
+        <p id="loginError" class="form-error" role="alert"></p>
+      </form>
+
+      <form id="registerForm" class="login-form hidden" novalidate>
+        <label>Nama usaha
+          <input name="displayName" placeholder="Contoh: Kebun Makmur" required>
+        </label>
+        <label>Email
+          <input type="email" name="email" placeholder="Contoh: petani@agristock.id" autocomplete="email" required>
+        </label>
+        <label>Password
+          <span class="password-wrap">
+            <input id="registerPassword" name="password" type="password" minlength="8" placeholder="Minimal 8 karakter" autocomplete="new-password" required>
+            <button type="button" id="toggleRegisterPassword" class="password-toggle" aria-label="Tampilkan password">Lihat</button>
+          </span>
+        </label>
+        <button type="submit" class="btn primary full">Buat akun</button>
+        <p id="registerError" class="form-error" role="alert"></p>
+      </form>
+
+      <p class="login-foot">Setiap akun menyimpan data usaha taninya sendiri di database</p>
     </div>
-    <form id="loginForm" class="login-form">
-      <label id="loginEmailLabel">Email<input type="email" name="email" id="loginEmailInput" placeholder="Masukkan email" autocomplete="email" required></label>
-      <label>Password<div class="password-wrap"><input id="loginPassword" name="password" type="password" minlength="8" placeholder="Minimal 8 karakter" autocomplete="current-password" required><button type="button" id="togglePassword" class="password-toggle" aria-label="Tampilkan password">Lihat</button></div></label>
-      <button id="authSubmitBtn" class="btn primary full">Masuk ke dashboard</button>
-      <p id="loginError" class="form-error"></p>
-    </form>
-    <form id="registerForm" class="login-form hidden">
-      <label>Nama usaha<input name="displayName" placeholder="Contoh: Kebun Makmur" required></label>
-      <label>Email<input type="email" name="email" placeholder="Contoh: petani@agristock.id" autocomplete="email" required></label>
-      <label>Password<div class="password-wrap"><input id="registerPassword" name="password" type="password" minlength="8" placeholder="Minimal 8 karakter" autocomplete="new-password" required><button type="button" id="toggleRegisterPassword" class="password-toggle" aria-label="Tampilkan password">Lihat</button></div></label>
-      <button class="btn primary full">Buat akun</button>
-      <p id="registerError" class="form-error"></p>
-    </form>
-    <p class="login-foot">Setiap akun menyimpan data usaha taninya sendiri di database</p>
+
+    <div class="login-art" aria-hidden="true">
+      <div class="art-copy">
+        <span>GROW WITH BETTER DATA</span>
+        <h2>Panen terukur.<br>Usaha bertumbuh.</h2>
+        <p>Catatan sederhana untuk keputusan pertanian yang lebih baik.</p>
+      </div>
+      <div class="field-lines"></div>
+    </div>
+  </section>
+
+  <div id="app" class="app hidden">
+    <aside class="sidebar" aria-label="Sidebar navigasi">
+      <div class="brand">
+        <div class="brand-mark small" aria-hidden="true">A</div>
+        <div>
+          <strong>AgriStock</strong>
+          <small>FARM MANAGEMENT</small>
+        </div>
+      </div>
+
+      <p class="side-caption">MENU UTAMA</p>
+
+      <nav id="navigation" aria-label="Menu anggota">
+        <button type="button" class="nav-item active" data-page="dashboard">Ringkasan</button>
+        <button type="button" class="nav-item" data-page="products">Data Produk</button>
+        <button type="button" class="nav-item" data-page="harvests">Data Panen</button>
+        <button type="button" class="nav-item" data-page="sales">Penjualan</button>
+        <button type="button" class="nav-item" data-page="costs">Biaya Usaha</button>
+        <button type="button" class="nav-item" data-page="movements">Pergerakan Stok</button>
+        <button type="button" class="nav-item" data-page="reports">Laporan</button>
+      </nav>
+
+      <nav id="adminNavigation" class="hidden" aria-label="Menu administrator">
+        <button type="button" class="nav-item active" data-admin-page="admin-overview">Dashboard Anggota</button>
+        <button type="button" class="nav-item" data-admin-page="admin-detail">Detail Data Anggota</button>
+        <button type="button" class="nav-item" data-admin-page="admin-accounts">Kelola Akun Anggota</button>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <div class="owner-card">
+          <div id="userAvatar" class="avatar" aria-hidden="true">US</div>
+          <div>
+            <strong id="userDisplayName">Pengguna</strong>
+            <small id="userHandle">email@contoh.id</small>
+          </div>
+          <span class="online-dot" aria-hidden="true"></span>
+        </div>
+        <button type="button" id="logoutBtn" class="logout">Keluar dari akun</button>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div>
+          <nav class="breadcrumb" aria-label="Breadcrumb">
+            <span>AGRISTOCK</span>
+            <span aria-hidden="true">/</span>
+            <b id="crumb">Ringkasan</b>
+          </nav>
+          <p class="page-date" id="today"></p>
+        </div>
+        <div class="top-actions">
+          <span id="statusPill" class="status-pill"><i aria-hidden="true"></i> Sistem aktif</span>
+          <div id="topUserAvatar" class="top-avatar" aria-hidden="true">US</div>
+        </div>
+      </header>
+
+      <section id="pageContent" class="page-content" aria-label="Konten halaman"></section>
+
+      <footer>AgriStock <span aria-hidden="true">•</span> Sistem pencatatan usaha tani berbasis Scala 3</footer>
+    </main>
   </div>
-  <div class="login-art"><div class="art-copy"><span>GROW WITH BETTER DATA</span><h2>Panen terukur.<br>Usaha bertumbuh.</h2><p>Catatan sederhana untuk keputusan pertanian yang lebih baik.</p></div><div class="field-lines"></div></div>
-</div>
-<div id="app" class="app hidden">
-  <aside class="sidebar">
-    <div class="brand"><div class="brand-mark small">A</div><div><strong>AgriStock</strong><small>FARM MANAGEMENT</small></div></div>
-    <div class="side-caption">MENU UTAMA</div>
-    <nav id="navigation">
-      <button class="nav-item active" data-page="dashboard">Ringkasan</button>
-      <button class="nav-item" data-page="products">Data Produk</button>
-      <button class="nav-item" data-page="harvests">Data Panen</button>
-      <button class="nav-item" data-page="sales">Penjualan</button>
-      <button class="nav-item" data-page="costs">Biaya Usaha</button>
-      <button class="nav-item" data-page="movements">Pergerakan Stok</button>
-      <button class="nav-item" data-page="reports">Laporan</button>
-    </nav>
-    <nav id="adminNavigation" class="hidden">
-      <button class="nav-item active" data-admin-page="admin-overview">Pantau Sawah Anggota</button>
-      <button class="nav-item" data-admin-page="admin-detail">Detail Data Anggota</button>
-      <button class="nav-item" data-admin-page="admin-accounts">Manajemen Akun</button>
-    </nav>
-    <div class="sidebar-bottom"><div class="owner-card"><div id="userAvatar" class="avatar">US</div><div><strong id="userDisplayName">Pengguna</strong><small id="userHandle">email@contoh.id</small></div><span class="online-dot"></span></div><button id="logoutBtn" class="logout">Keluar dari akun</button></div>
-  </aside>
-  <main class="main-area">
-    <header class="topbar"><div><div class="breadcrumb">AGRISTOCK <span>/</span> <b id="crumb">Ringkasan</b></div><div class="page-date" id="today"></div></div><div class="top-actions"><span id="statusPill" class="status-pill"><i></i> Sistem aktif</span><div id="topUserAvatar" class="top-avatar">US</div></div></header>
-    <section id="pageContent" class="page-content"></section>
-    <footer>AgriStock <span>•</span> Sistem pencatatan usaha tani berbasis Scala 3</footer>
-  </main>
-</div>
-<div id="toast" class="toast"></div>
-<div id="modalRoot"></div>
-<script src="/app.js"></script>
-<script src="/admin.js"></script>
-</body></html>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="modalRoot"></div>
+
+  <script src="/app.js"></script>
+  <script src="/admin.js"></script>
+</body>
+</html>
