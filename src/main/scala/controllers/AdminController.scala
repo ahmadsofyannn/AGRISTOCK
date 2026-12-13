@@ -15,7 +15,6 @@ class AdminController extends Routes:
     costs: List[Cost]
   ): DashboardSummary =
     val ymPrefix = f"$year%04d-$month%02d"
-    val yPrefix  = f"$year%04d"
 
     val harvestMonth = harvests.filter(_.date.startsWith(ymPrefix)).map(_.quantityKg).sum
     val soldMonth    = sales.filter(_.date.startsWith(ymPrefix)).map(_.quantityKg).sum
@@ -30,7 +29,6 @@ class AdminController extends Routes:
       MonthlyRevenuePoint(m, r)
     }.toList
 
-    val _ = yPrefix
     DashboardSummary(
       productCount  = products.size,
       stock         = stockTotal,
@@ -50,9 +48,9 @@ class AdminController extends Routes:
     val totalRev  = sales.map(_.totalPrice).sum
     val totalCost = costs.map(_.amount).sum
     val rows = products.map { p =>
-      val h = harvests.filter(_.productId == p.id).map(_.quantityKg).sum
-      val s = sales.filter(_.productId == p.id).map(_.quantityKg).sum
-      val r = sales.filter(_.productId == p.id).map(_.totalPrice).sum
+      val h  = harvests.filter(_.productId == p.id).map(_.quantityKg).sum
+      val s  = sales.filter(_.productId == p.id).map(_.quantityKg).sum
+      val r  = sales.filter(_.productId == p.id).map(_.totalPrice).sum
       val st = InventoryService.stock(p.id, harvests, sales)
       ProductReportRow(p.id, p.name, h, s, st, r)
     }
@@ -107,6 +105,25 @@ class AdminController extends Routes:
               ),
               statusCode = 200
             )
+
+  @put("/api/admin/members/:id")
+  def updateMemberAccount(id: Long, req: Request): Response[String] =
+    AuthHelper.requireAdmin(req) match
+      case Left(resp) => resp
+      case Right(_) =>
+        try
+          val body = read[UpdateMemberAccountRequest](req.text())
+          Database.adminUpdateMemberAccount(
+            memberId       = id,
+            rawEmail       = body.email,
+            rawDisplayName = body.displayName,
+            active         = body.active,
+            newPasswordOpt = body.newPassword
+          ) match
+            case Right(_)  => Response(write(MessageResponse("Data akun anggota berhasil diperbarui.")), statusCode = 200)
+            case Left(err) => AuthHelper.errResp(err, 400)
+        catch
+          case _: Exception => AuthHelper.errResp("Format data pembaruan akun tidak valid.", 400)
 
   @put("/api/admin/members/:id/status")
   def setMemberStatus(id: Long, req: Request): Response[String] =

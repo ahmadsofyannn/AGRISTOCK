@@ -689,3 +689,85 @@ object Database:
           }
           Right(())
       }
+
+  def adminUpdateMemberAccount(
+    memberId: Long,
+    rawEmail: String,
+    rawDisplayName: String,
+    active: Boolean,
+    newPasswordOpt: Option[String]
+  ): Either[String, User] =
+    val cleanEmail = Option(rawEmail).map(_.trim.toLowerCase).getOrElse("")
+    val cleanName  = Option(rawDisplayName).map(_.trim).getOrElse("")
+    val cleanPass  = newPasswordOpt.map(_.trim).filter(_.nonEmpty)
+
+    if cleanName.isEmpty then
+      Left("Nama usaha wajib diisi.")
+    else if !ValidationService.isValidEmail(cleanEmail) then
+      Left("Format email tidak valid.")
+    else if cleanPass.exists(_.length < 8) then
+      Left("Password baru minimal 8 karakter.")
+    else
+      withConnection { conn =>
+        val checkMemberSql = "SELECT id FROM users WHERE id = ? AND role = 'member'"
+        val memberExists = Using.resource(conn.prepareStatement(checkMemberSql)) { ps =>
+          ps.setLong(1, memberId)
+          Using.resource(ps.executeQuery())(_.next())
+        }
+        if !memberExists then Left("Akun anggota tidak ditemukan.")
+        else
+          val dupSql = "SELECT id FROM users WHERE (LOWER(email) = ? OR LOWER(username) = ?) AND id <> ?"
+          val isDuplicate = Using.resource(conn.prepareStatement(dupSql)) { ps =>
+            ps.setString(1, cleanEmail)
+            ps.setString(2, cleanEmail)
+            ps.setLong(3, memberId)
+            Using.resource(ps.executeQuery())(_.next())
+          }
+          if isDuplicate then Left("Email sudah digunakan oleh akun lain.")
+          else
+            val updatedUser = cleanPass match
+              case Some(pwd) =>
+                val hash = hashPassword(pwd)
+                val sql =
+                  """UPDATE users
+                    |SET email = ?, username = ?, display_name = ?, is_active = ?, password_hash = ?
+                    |WHERE id = ? AND role = 'member'
+                    |RETURNING id, COALESCE(email, username) AS email, username, display_name, role, is_active, created_at""".stripMargin
+                Using.resource(conn.prepareStatement(sql)) { ps =>
+                  ps.setString(1, cleanEmail)
+                  ps.setString(2, cleanEmail)
+                  ps.setString(3, cleanName)
+                  ps.setBoolean(4, active)
+                  ps.setString(5, hash)
+                  ps.setLong(6, memberId)
+                  Using.resource(ps.executeQuery()) { rs =>
+                    rs.next()
+                    mapUser(rs)
+                  }
+                }
+              case None =>
+                val sql =
+                  """UPDATE users
+                    |SET email = ?, username = ?, display_name = ?, is_active = ?
+                    |WHERE id = ? AND role = 'member'
+                    |RETURNING id, COALESCE(email, username) AS email, username, display_name, role, is_active, created_at""".stripMargin
+                Using.resource(conn.prepareStatement(sql)) { ps =>
+                  ps.setString(1, cleanEmail)
+                  ps.setString(2, cleanEmail)
+                  ps.setString(3, cleanName)
+                  ps.setBoolean(4, active)
+                  ps.setLong(5, memberId)
+                  Using.resource(ps.executeQuery()) { rs =>
+                    rs.next()
+                    mapUser(rs)
+                  }
+                }
+
+            if !active || cleanPass.isDefined then
+              Using.resource(conn.prepareStatement("DELETE FROM sessions WHERE user_id = ?")) { ps =>
+                ps.setLong(1, memberId)
+                ps.executeUpdate()
+              }
+
+            Right(updatedUser)
+      }

@@ -1,5 +1,6 @@
 let adminOverviewData = null;
 let currentAdminPage = "admin-overview";
+let editingMemberId = null;
 let adminPeriod = {
   year: new Date().getFullYear(),
   month: new Date().toISOString().slice(5, 7)
@@ -9,6 +10,7 @@ window.initAdminUI = async function (forceReload = false) {
   if (forceReload) adminOverviewData = null;
   document.querySelectorAll("#adminNavigation .nav-item").forEach(btn => {
     btn.onclick = () => {
+      editingMemberId = null;
       document.querySelectorAll("#adminNavigation .nav-item").forEach(b => b.classList.remove("active"));
       btn.classList.add("active");
       openAdminSection(btn.dataset.adminPage);
@@ -307,107 +309,139 @@ async function renderAdminMemberDetailPage(members) {
 }
 
 function renderAdminAccountsPage(members) {
+  const inputStyle = "width:100%;min-width:130px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;background:#fff;color:#0f172a;";
   document.getElementById("pageContent").innerHTML = `
     <div class="page-heading">
       <div>
         <h1>Manajemen akun anggota</h1>
-        <p>Aktifkan atau nonaktifkan akun anggota (data tetap tersimpan) serta reset kata sandi jika diperlukan.</p>
+        <p>Klik <strong>Edit</strong> pada baris anggota untuk mengubah email, nama usaha, status, atau password langsung ke database.</p>
       </div>
     </div>
 
     <div class="table-panel">
       <div class="table-wrap">
         <table>
-          <thead><tr><th>ID</th><th>Email</th><th>Nama usaha</th><th>Status</th><th>Terdaftar</th><th>Aksi</th></tr></thead>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Email</th>
+              <th>Nama usaha</th>
+              <th>Status</th>
+              <th>Password baru</th>
+              <th>Terdaftar</th>
+              <th>Aksi</th>
+            </tr>
+          </thead>
           <tbody>${members.length ? members.map(m => {
             const active = m.isActive !== false;
+            const isEditing = Number(editingMemberId) === Number(m.userId);
+            const emailVal = m.email || m.username || "";
+
+            if (isEditing) {
+              return `
+                <tr>
+                  <td>#${m.userId}</td>
+                  <td><input id="liveEmail_${m.userId}" type="email" style="${inputStyle}" value="${esc(emailVal)}" required></td>
+                  <td><input id="liveName_${m.userId}" type="text" style="${inputStyle}" value="${esc(m.displayName)}" required></td>
+                  <td>
+                    <select id="liveActive_${m.userId}" style="${inputStyle}">
+                      <option value="true" ${active ? "selected" : ""}>Aktif</option>
+                      <option value="false" ${!active ? "selected" : ""}>Nonaktif</option>
+                    </select>
+                  </td>
+                  <td><input id="livePass_${m.userId}" type="password" style="${inputStyle}" minlength="8" placeholder="Kosongkan jika tetap"></td>
+                  <td>${m.createdAt}</td>
+                  <td>
+                    <div class="actions">
+                      <button class="icon-btn" style="background:#16a34a;color:#fff;border-color:#16a34a;" onclick="saveLiveMemberRow(${m.userId})" title="Simpan perubahan">&#10003; Simpan</button>
+                      <button class="icon-btn delete" onclick="cancelLiveMemberRow()">Batal</button>
+                    </div>
+                  </td>
+                </tr>
+              `;
+            }
+
             return `
-            <tr>
-              <td>#${m.userId}</td>
-              <td><span class="product-name">${esc(m.email || m.username || "")}</span></td>
-              <td>${esc(m.displayName)}</td>
-              <td>${active ? '<span class="pill">Aktif</span>' : '<span class="pill warn">Nonaktif</span>'}</td>
-              <td>${m.createdAt}</td>
-              <td>
-                <div class="actions">
-                  <button class="icon-btn ${active ? "delete" : ""}" onclick="toggleMemberStatus(${m.userId}, ${!active}, '${esc(m.displayName)}')">
-                    ${active ? "Nonaktifkan" : "Aktifkan"}
-                  </button>
-                  <button class="icon-btn" onclick="openAdminResetPassword(${m.userId}, '${esc(m.email || m.username || "")}')">Reset sandi</button>
-                </div>
-              </td>
-            </tr>
-          `;
-          }).join("") : `<tr><td colspan="6"><div class="empty">Belum ada akun anggota.</div></td></tr>`}</tbody>
+              <tr>
+                <td>#${m.userId}</td>
+                <td><span class="product-name">${esc(emailVal)}</span></td>
+                <td>${esc(m.displayName)}</td>
+                <td>${active ? '<span class="pill">Aktif</span>' : '<span class="pill warn">Nonaktif</span>'}</td>
+                <td><span class="subtext">••••••••</span></td>
+                <td>${m.createdAt}</td>
+                <td>
+                  <div class="actions">
+                    <button class="icon-btn" onclick="startLiveMemberRow(${m.userId})">Edit</button>
+                  </div>
+                </td>
+              </tr>
+            `;
+          }).join("") : `<tr><td colspan="7"><div class="empty">Belum ada akun anggota.</div></td></tr>`}</tbody>
         </table>
       </div>
     </div>
   `;
 }
 
-window.toggleMemberStatus = async function (memberId, nextActive, labelName) {
-  const actionText = nextActive ? "mengaktifkan" : "menonaktifkan";
-  if (!confirm(`Yakin ingin ${actionText} akun "${labelName}"?`)) return;
+window.startLiveMemberRow = function (memberId) {
+  editingMemberId = Number(memberId);
+  renderAdminAccountsPage(adminOverviewData?.members || []);
+  const el = document.getElementById(`liveEmail_${memberId}`);
+  if (el) el.focus();
+};
+
+window.cancelLiveMemberRow = function () {
+  editingMemberId = null;
+  renderAdminAccountsPage(adminOverviewData?.members || []);
+};
+
+window.saveLiveMemberRow = async function (memberId) {
+  const emailEl  = document.getElementById(`liveEmail_${memberId}`);
+  const nameEl   = document.getElementById(`liveName_${memberId}`);
+  const activeEl = document.getElementById(`liveActive_${memberId}`);
+  const passEl   = document.getElementById(`livePass_${memberId}`);
+
+  const email       = (emailEl?.value || "").trim();
+  const displayName = (nameEl?.value || "").trim();
+  const active      = activeEl?.value === "true";
+  const rawPass     = (passEl?.value || "").trim();
+
+  if (!displayName) {
+    toast("Nama usaha wajib diisi.");
+    nameEl?.focus();
+    return;
+  }
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    toast("Format email tidak valid.");
+    emailEl?.focus();
+    return;
+  }
+  if (rawPass && rawPass.length < 8) {
+    toast("Password baru minimal 8 karakter.");
+    passEl?.focus();
+    return;
+  }
+
+  const payload = {
+    email,
+    displayName,
+    active,
+    newPassword: rawPass ? rawPass : null
+  };
+
   try {
-    const res = await api(`/admin/members/${memberId}/status`, {
+    const res = await api(`/admin/members/${memberId}`, {
       method: "PUT",
-      body: JSON.stringify({ active: nextActive })
+      body: JSON.stringify(payload)
     });
-    if (!nextActive && Number(window._selectedAdminMemberId) === Number(memberId)) {
+    if (!active && Number(window._selectedAdminMemberId) === Number(memberId)) {
       window._selectedAdminMemberId = null;
     }
+    editingMemberId = null;
     adminOverviewData = await api("/admin/overview");
     renderAdminAccountsPage(adminOverviewData.members || []);
-    toast(res.message || (nextActive ? "Akun anggota berhasil diaktifkan." : "Akun anggota berhasil dinonaktifkan."));
+    toast(res.message || "Data akun anggota berhasil diperbarui.");
   } catch (err) {
     toast(err.message);
   }
-};
-
-window.openAdminResetPassword = function (memberId, labelAccount) {
-  document.getElementById("modalRoot").innerHTML = `
-    <div class="modal-backdrop" id="resetPassBackdrop">
-      <div class="modal">
-        <div class="modal-head">
-          <h2>Reset Sandi (${esc(labelAccount)})</h2>
-          <button type="button" class="close-modal" id="closeResetModal">&times;</button>
-        </div>
-        <form id="resetPassForm">
-          <div class="form-grid">
-            <label class="field full-row">Password baru (minimal 8 karakter)
-              <input type="password" name="newPassword" minlength="8" placeholder="Minimal 8 karakter" required>
-            </label>
-          </div>
-          <div class="modal-actions">
-            <button type="button" class="btn secondary" id="cancelResetModal">Batal</button>
-            <button type="submit" class="btn primary">Simpan sandi baru</button>
-          </div>
-        </form>
-      </div>
-    </div>
-  `;
-  const close = () => { document.getElementById("modalRoot").innerHTML = ""; };
-  document.getElementById("closeResetModal").onclick = close;
-  document.getElementById("cancelResetModal").onclick = close;
-  document.getElementById("resetPassBackdrop").addEventListener("click", e => {
-    if (e.target.id === "resetPassBackdrop") close();
-  });
-  document.getElementById("resetPassForm").onsubmit = async e => {
-    e.preventDefault();
-    const pwd = e.target.newPassword.value;
-    if (pwd.length < 8) {
-      toast("Password minimal 8 karakter.");
-      return;
-    }
-    try {
-      const res = await api(`/admin/members/${memberId}/password`, {
-        method: "PUT",
-        body: JSON.stringify({ newPassword: pwd })
-      });
-      close();
-      toast(res.message || "Kata sandi berhasil direset.");
-    } catch (err) {
-      toast(err.message);
-    }
-  };
 };

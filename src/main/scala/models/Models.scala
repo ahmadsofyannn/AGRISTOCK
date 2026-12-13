@@ -241,3 +241,10 @@ case class MemberStatusRequest(
 case class ResetPasswordRequest(
   newPassword: String
 ) derives ReadWriter
+
+case class UpdateMemberAccountRequest(
+  email: String,
+  displayName: String,
+  active: Boolean,
+  newPassword: Option[String] = None
+) derives ReadWriter
