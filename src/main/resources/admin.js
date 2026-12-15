@@ -25,8 +25,24 @@ const defaultDetailFilters = () => ({
 
 let adminDetailFilters = defaultDetailFilters();
 
-function resetAdminDetailFilters() {
+function resetDetailFilterInputsOnly() {
   adminDetailFilters = defaultDetailFilters();
+  for (const prefix of ["admProd", "admHarv", "admSale", "admCost"]) {
+    for (const suffix of ["DayFilter", "MonthFilter", "YearFilter"]) {
+      const el = document.getElementById(`${prefix}${suffix}`);
+      if (el) el.value = "";
+    }
+  }
+  for (const id of ["admProdSearchInput", "admHarvSearchInput", "admSaleSearchInput", "admCostSearchInput"]) {
+    const el = document.getElementById(id);
+    if (el) el.value = "";
+  }
+  const prodCat = document.getElementById("admProdCategoryFilter");
+  if (prodCat) prodCat.value = "all";
+  const prodSt = document.getElementById("admProdStatusFilter");
+  if (prodSt) prodSt.value = "all";
+  const costCat = document.getElementById("admCostCategoryFilter");
+  if (costCat) costCat.value = "all";
 }
 
 function formatDateId(rawDate) {
@@ -169,7 +185,7 @@ window.jumpToMemberDetail = async function (memberId) {
     toast("Aktifkan akun anggota terlebih dahulu untuk melihat laporannya.");
     return;
   }
-  window._selectedAdminMemberId = chosen.userId;
+  window._selectedAdminMemberId = Number(chosen.userId);
   document.querySelectorAll("#adminNavigation .nav-item").forEach(b => {
     b.classList.toggle("active", b.dataset.adminPage === "admin-detail");
   });
@@ -361,7 +377,8 @@ function bindMemberDetailFilterEvents() {
 async function renderAdminMemberDetailPage(members) {
   const activeMembers = members.filter(m => m.isActive !== false);
   const currentSelected = activeMembers.find(m => Number(m.userId) === Number(window._selectedAdminMemberId));
-  const activeId = currentSelected ? currentSelected.userId : (activeMembers[0] && activeMembers[0].userId);
+  const activeId = currentSelected ? Number(currentSelected.userId) : (activeMembers[0] ? Number(activeMembers[0].userId) : null);
+  if (activeId !== null) window._selectedAdminMemberId = activeId;
 
   const monthOptions = Array.from({ length: 12 }, (_, i) => {
     const m = String(i + 1).padStart(2, "0");
@@ -379,7 +396,7 @@ async function renderAdminMemberDetailPage(members) {
         <label>Anggota aktif
           <select id="adminMemberPicker" ${activeMembers.length ? "" : "disabled"}>
             ${activeMembers.length
-              ? activeMembers.map(m => `<option value="${m.userId}" ${Number(m.userId) === Number(activeId) ? "selected" : ""}>${esc(m.displayName)}</option>`).join("")
+              ? activeMembers.map(m => `<option value="${Number(m.userId)}" ${Number(m.userId) === Number(activeId) ? "selected" : ""}>${esc(m.displayName)}</option>`).join("")
               : `<option value="">Tidak ada anggota aktif</option>`}
           </select>
         </label>
@@ -496,11 +513,15 @@ async function renderAdminMemberDetailPage(members) {
   const yearEl = document.getElementById("adminYearFilter");
 
   async function loadDetail(id) {
-    if (!id) return;
-    window._selectedAdminMemberId = Number(id);
+    const numId = Number(id);
+    if (!numId) return;
+    window._selectedAdminMemberId = numId;
+    if (picker && Number(picker.value) !== numId) {
+      picker.value = String(numId);
+    }
     const y = Number(adminPeriod.year);
     const m = Number(adminPeriod.month);
-    const d = await api(`/admin/members/${id}/summary?year=${y}&month=${m}`);
+    const d = await api(`/admin/members/${numId}/summary?year=${y}&month=${m}`);
     currentMemberDetailData = d;
 
     const dash = d.dashboard;
@@ -565,9 +586,10 @@ async function renderAdminMemberDetailPage(members) {
   }
 
   if (picker) {
-    picker.onchange = () => {
-      resetAdminDetailFilters();
-      renderAdminMemberDetailPage(members);
+    picker.onchange = async (e) => {
+      const selectedId = Number(e.target.value);
+      resetDetailFilterInputsOnly();
+      await loadDetail(selectedId);
     };
   }
   if (monthEl) {

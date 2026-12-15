@@ -3,6 +3,7 @@ package services
 import models.*
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import scala.annotation.tailrec
 
 object ValidationService:
   private val dateFormatter = DateTimeFormatter.ISO_LOCAL_DATE
@@ -127,9 +128,6 @@ object InventoryService:
     }
     (inMovements ++ outMovements).sortBy(_.date).reverse
 
-  def revenueForPeriod(sales: List[Sale], periodPrefix: String): Double =
-    sales.filter(_.date.startsWith(periodPrefix)).map(_.totalPrice).sum
-
   def buildDashboard(
     year: Int,
     month: Int,
@@ -144,13 +142,13 @@ object InventoryService:
     val totalStock   = products.map(_.stock).sum
     val monthHarvest = harvests.filter(_.date.startsWith(ymPrefix)).map(_.quantityKg).sum
     val monthSold    = sales.filter(_.date.startsWith(ymPrefix)).map(_.quantityKg).sum
-    val monthRevenue = revenueForPeriod(sales, ymPrefix)
+    val monthRevenue = ReportService.revenueForPeriod(sales, ymPrefix)
     val monthCost    = costs.filter(_.date.startsWith(ymPrefix)).map(_.amount).sum
     val monthNet     = monthRevenue - monthCost
 
     val annualSeries = (1 to 12).map { m =>
       val p = f"$yPrefix-$m%02d"
-      MonthlyRevenue(m, revenueForPeriod(sales, p))
+      MonthlyRevenue(m, ReportService.revenueForPeriod(sales, p))
     }.toList
 
     DashboardResponse(
@@ -164,6 +162,19 @@ object InventoryService:
     )
 
 object ReportService:
+  @tailrec
+  def sumSalesRecursive(sales: List[Sale], acc: Double = 0.0): Double =
+    sales match
+      case Nil          => acc
+      case head :: tail => sumSalesRecursive(tail, acc + head.totalPrice)
+
+  def revenueForPeriod(sales: List[Sale], periodPrefix: String): Double =
+    val selectSalesForPeriod: List[Sale] => List[Sale] =
+      _.filter(_.date.startsWith(periodPrefix))
+    val calculateRevenue: List[Sale] => Double =
+      selected => sumSalesRecursive(selected)
+    (selectSalesForPeriod andThen calculateRevenue)(sales)
+
   def buildDashboard(
     products: List[ProductWithStock],
     harvests: List[Harvest],
@@ -180,12 +191,12 @@ object ReportService:
     sales: List[Sale],
     costs: List[Cost]
   ): ReportResponse =
-    val totalRev  = sales.map(_.totalPrice).sum
+    val totalRev  = sumSalesRecursive(sales)
     val totalCost = costs.map(_.amount).sum
     val rows = products.map { p =>
       val h   = InventoryService.harvestTotal(p.id, harvests)
       val s   = InventoryService.soldTotal(p.id, sales)
-      val rev = sales.filter(_.productId == p.id).map(_.totalPrice).sum
+      val rev = sumSalesRecursive(sales.filter(_.productId == p.id))
       ProductReportRow(p.id, p.name, h, s, p.stock, rev)
     }
     ReportResponse(totalRev, totalCost, totalRev - totalCost, rows)

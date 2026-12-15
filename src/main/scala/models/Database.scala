@@ -260,7 +260,6 @@ object Database:
         ps.setDouble(4, req.pricePerKg)
         ps.setDouble(5, req.minStock)
         ps.setString(6, cleanDate)
-        Using.resource(conn.prepareStatement(sql)) // unused placeholder below
         Using.resource(ps.executeQuery()) { rs =>
           rs.next()
           mapProduct(rs)
